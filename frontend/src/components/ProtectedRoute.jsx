@@ -1,8 +1,8 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-export const ProtectedRoute = ({ children, requireAdmin }) => {
-    const { isAuthenticated, isLoading, isAdmin } = useAuth();
+export const ProtectedRoute = ({ children, requireAdmin, requiredPermission, requiredAnyPermission }) => {
+    const { isAuthenticated, isLoading, isAdmin, hasPerm, hasAnyPerm } = useAuth();
     const location = useLocation();
     if (isLoading) {
         return (<div style={{
@@ -30,6 +30,12 @@ export const ProtectedRoute = ({ children, requireAdmin }) => {
     }
     if (!isAuthenticated) {
         return <Navigate to="/login" state={{ from: location }} replace/>;
+    }
+    if (requiredPermission && !hasPerm(requiredPermission)) {
+        return <Navigate to="/dashboard" replace/>;
+    }
+    if (requiredAnyPermission && !hasAnyPerm(requiredAnyPermission)) {
+        return <Navigate to="/dashboard" replace/>;
     }
     if (requireAdmin && !isAdmin) {
         return <Navigate to="/dashboard" replace/>;

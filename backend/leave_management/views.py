@@ -16,7 +16,10 @@ from .models import (
     LeaveType,
 )
 from employees.models import Employee
+from accounts.permissions import HasLeaveApprovePermission, HasLeaveRejectPermission
 from core.utils import get_user_company
+from notifications.models import NotificationType
+from notifications.services import NotificationService
 
 from .serializers import (
     LeaveBalanceSerializer,
@@ -74,6 +77,11 @@ class LeaveRequestCreateAPIView(
         *args,
         **kwargs,
     ):
+        if request.user.role is not None and not request.user.has_perm_code("leave.create"):
+            return Response(
+                {"error": "You do not have permission to apply for leave."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = self.get_serializer(
             data=request.data,
@@ -113,6 +121,23 @@ class LeaveRequestCreateAPIView(
                 {"error": str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        try:
+            from accounts.models import User
+            notif_svc = NotificationService(company=employee.company)
+            approvers = User.objects.filter(company=employee.company, is_active=True).select_related("role")
+            for approver in approvers:
+                if approver.id != request.user.id and approver.has_perm_code("leave.approve"):
+                    notif_svc.send_notification(
+                        recipient=approver,
+                        sender=request.user,
+                        title="New Leave Request",
+                        message=f"{employee.full_name} requested {leave_request.total_days} day(s) of {leave_request.leave_type.leave_name}.",
+                        notification_type=NotificationType.LEAVE_REQUEST,
+                        link="/leave",
+                    )
+        except Exception:
+            pass
 
         return Response(
             {
@@ -154,9 +179,13 @@ class LeaveRequestListAPIView(
 
     def get_queryset(self):
         user = self.request.user
-        role_name = (getattr(user.role, "role_name", "") if hasattr(user, "role") and user.role else "").upper()
-        is_admin_or_hr = user.is_superuser or user.is_staff or any(
-            keyword in role_name for keyword in ["ADMIN", "HR", "MANAGER", "EXECUTIVE"]
+        role_code = (getattr(user.role, "role_code", "") if hasattr(user, "role") and user.role else "").upper()
+        is_admin_or_hr = (
+            user.is_superuser
+            or user.is_staff
+            or role_code in {"ADMIN", "OWNER"}
+            or user.has_perm_code("leave.view")
+            or user.has_perm_code("leave.approve")
         )
 
         qs = LeaveRequest.objects.select_related(
@@ -202,9 +231,13 @@ class LeaveRequestRetrieveAPIView(
 
     def get_queryset(self):
         user = self.request.user
-        role_name = (getattr(user.role, "role_name", "") if hasattr(user, "role") and user.role else "").upper()
-        is_admin_or_hr = user.is_superuser or user.is_staff or any(
-            keyword in role_name for keyword in ["ADMIN", "HR", "MANAGER", "EXECUTIVE"]
+        role_code = (getattr(user.role, "role_code", "") if hasattr(user, "role") and user.role else "").upper()
+        is_admin_or_hr = (
+            user.is_superuser
+            or user.is_staff
+            or role_code in {"ADMIN", "OWNER"}
+            or user.has_perm_code("leave.view")
+            or user.has_perm_code("leave.approve")
         )
 
         qs = LeaveRequest.objects.select_related(
@@ -246,6 +279,7 @@ class ApproveLeaveAPIView(
 
     permission_classes = (
         permissions.IsAuthenticated,
+        HasLeaveApprovePermission,
     )
 
     def post(
@@ -255,7 +289,6 @@ class ApproveLeaveAPIView(
         *args,
         **kwargs,
     ):
-
         serializer = self.get_serializer(
             data=request.data,
         )
@@ -264,14 +297,25 @@ class ApproveLeaveAPIView(
             raise_exception=True,
         )
 
+        company = get_user_company(request.user)
         leave_request = get_object_or_404(
             LeaveRequest.objects.select_related(
                 "employee",
+                "employee__user_account",
                 "leave_type",
                 "company",
             ),
             pk=pk,
+            company=company,
         )
+
+        role_code = (getattr(getattr(request.user, "role", None), "role_code", "") or "").upper()
+        is_top_admin = request.user.is_superuser or request.user.is_staff or role_code in {"ADMIN", "OWNER"}
+        if not is_top_admin and leave_request.employee.user_account_id == request.user.id:
+            return Response(
+                {"error": "You cannot approve your own leave request."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         service = LeaveService(
             employee=leave_request.employee,
@@ -287,6 +331,19 @@ class ApproveLeaveAPIView(
             )
         except DjangoValidationError as exc:
             _raise_drf(exc)
+
+        try:
+            if leave_request.employee.user_account:
+                NotificationService(company=company).send_notification(
+                    recipient=leave_request.employee.user_account,
+                    sender=request.user,
+                    title="Leave Request Approved",
+                    message=f"Your {leave_request.leave_type.leave_name} request ({leave_request.start_date} to {leave_request.end_date}) was approved.",
+                    notification_type=NotificationType.LEAVE_APPROVAL,
+                    link="/leave",
+                )
+        except Exception:
+            pass
 
         return Response(
             {
@@ -319,6 +376,7 @@ class RejectLeaveAPIView(
 
     permission_classes = (
         permissions.IsAuthenticated,
+        HasLeaveRejectPermission,
     )
 
     def post(
@@ -328,7 +386,6 @@ class RejectLeaveAPIView(
         *args,
         **kwargs,
     ):
-
         serializer = self.get_serializer(
             data=request.data,
         )
@@ -337,14 +394,25 @@ class RejectLeaveAPIView(
             raise_exception=True,
         )
 
+        company = get_user_company(request.user)
         leave_request = get_object_or_404(
             LeaveRequest.objects.select_related(
                 "employee",
+                "employee__user_account",
                 "leave_type",
                 "company",
             ),
             pk=pk,
+            company=company,
         )
+
+        role_code = (getattr(getattr(request.user, "role", None), "role_code", "") or "").upper()
+        is_top_admin = request.user.is_superuser or request.user.is_staff or role_code in {"ADMIN", "OWNER"}
+        if not is_top_admin and leave_request.employee.user_account_id == request.user.id:
+            return Response(
+                {"error": "You cannot reject your own leave request."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         service = LeaveService(
             employee=leave_request.employee,
@@ -360,6 +428,19 @@ class RejectLeaveAPIView(
             )
         except DjangoValidationError as exc:
             _raise_drf(exc)
+
+        try:
+            if leave_request.employee.user_account:
+                NotificationService(company=company).send_notification(
+                    recipient=leave_request.employee.user_account,
+                    sender=request.user,
+                    title="Leave Request Rejected",
+                    message=f"Your {leave_request.leave_type.leave_name} request ({leave_request.start_date} to {leave_request.end_date}) was rejected.",
+                    notification_type=NotificationType.LEAVE_REJECTION,
+                    link="/leave",
+                )
+        except Exception:
+            pass
 
         return Response(
             {
@@ -400,6 +481,11 @@ class CancelLeaveAPIView(
         *args,
         **kwargs,
     ):
+        if request.user.role is not None and not request.user.has_perm_code("leave.cancel"):
+            return Response(
+                {"error": "You do not have permission to cancel leave requests."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = self.get_serializer(
             data=request.data,
@@ -409,6 +495,7 @@ class CancelLeaveAPIView(
             raise_exception=True,
         )
 
+        company = get_user_company(request.user)
         leave_request = get_object_or_404(
             LeaveRequest.objects.select_related(
                 "employee",
@@ -416,7 +503,16 @@ class CancelLeaveAPIView(
                 "company",
             ),
             pk=pk,
+            company=company,
         )
+
+        own_emp = getattr(request.user, "employee_profile", None)
+        can_manage_leave = request.user.has_perm_code("leave.approve")
+        if not can_manage_leave and (not own_emp or leave_request.employee_id != own_emp.id):
+            return Response(
+                {"error": "You can only cancel your own leave requests."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         service = LeaveService(
             employee=leave_request.employee,
@@ -482,9 +578,13 @@ class LeaveBalanceListAPIView(generics.ListAPIView):
 
     def get_queryset(self):
         user = self.request.user
-        role_name = (getattr(user.role, "role_name", "") if hasattr(user, "role") and user.role else "").upper()
-        is_admin_or_hr = user.is_superuser or user.is_staff or any(
-            keyword in role_name for keyword in ["ADMIN", "HR", "MANAGER", "EXECUTIVE"]
+        role_code = (getattr(user.role, "role_code", "") if hasattr(user, "role") and user.role else "").upper()
+        is_admin_or_hr = (
+            user.is_superuser
+            or user.is_staff
+            or role_code in {"ADMIN", "OWNER"}
+            or user.has_perm_code("leave.view")
+            or user.has_perm_code("leave.approve")
         )
 
         qs = LeaveBalance.objects.select_related(

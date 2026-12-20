@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { ArrowRight, Lock, Mail, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { FadeIn } from '../components/animations';

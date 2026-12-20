@@ -133,6 +133,16 @@ class BaseTool(ABC):
 
     name: str = ""
     description: str = ""
+    required_permissions: tuple = ()
+
+    @classmethod
+    def user_has_access(cls, user) -> bool:
+        """Return True if the user is authorized to execute this tool."""
+        if not cls.required_permissions:
+            return True
+        if user is None:
+            return False
+        return any(user.has_perm_code(perm) for perm in cls.required_permissions)
 
     def run(
         self,
@@ -142,12 +152,26 @@ class BaseTool(ABC):
         """
         Public entry point for all tools.
 
-        Wraps execute() with error handling so
-        uncaught exceptions never reach the view layer.
+        Wraps execute() with error handling and RBAC checks so
+        uncaught exceptions or unauthorized queries never reach the view layer.
 
         The planner and executor always call run(),
         never execute() directly.
         """
+
+        if context.company is None:
+            return ToolResult(
+                success=False,
+                tool=self.name,
+                error="Company workspace is required.",
+            )
+
+        if not self.user_has_access(context.user):
+            return ToolResult(
+                success=False,
+                tool=self.name,
+                error="Permission denied: you do not have access to this company report.",
+            )
 
         try:
             return self.execute(context, **kwargs)

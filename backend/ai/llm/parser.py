@@ -38,8 +38,9 @@ def parse_tool_selection(response_text: str) -> dict:
         If valid JSON cannot be extracted.
     """
 
-    # Strip markdown code blocks if present
-    cleaned = re.sub(r"```(?:json)?", "", response_text).strip()
+    # Strip <think>...</think> blocks (e.g. Qwen3 reasoning tags) and markdown code blocks
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", response_text).strip()
+    cleaned = re.sub(r"```(?:json)?", "", cleaned).strip()
     cleaned = cleaned.strip("`").strip()
 
     try:

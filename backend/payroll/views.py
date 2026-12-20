@@ -14,9 +14,19 @@ from rest_framework.exceptions import (
     ValidationError as DRFValidationError,
 )
 
+from accounts.permissions import (
+    HasEmployeeUpdatePermission,
+    HasPayrollViewPermission,
+    HasPayrollGeneratePermission,
+    HasPayrollApprovePermission,
+)
 from core.utils import get_user_company
+from employees.models import Employee
+from notifications.models import NotificationType
+from notifications.services import NotificationService
 
 from .models import (
+    PayrollAdjustment,
     PayrollCycle,
     PayrollItem,
     PayrollRun,
@@ -24,13 +34,17 @@ from .models import (
 )
 
 from .serializers import (
+    CreatePayrollAdjustmentSerializer,
     CreatePayrollCycleSerializer,
     CreatePayrollRunSerializer,
+    EmployeeSalarySerializer,
+    PayrollAdjustmentSerializer,
     PayrollCycleSerializer,
     PayrollItemSerializer,
     PayrollRunSerializer,
     PayslipSerializer,
     RemarksSerializer,
+    ReviseEmployeeSalarySerializer,
 )
 
 from .services import PayrollService
@@ -68,7 +82,7 @@ class PayrollCycleCreateAPIView(
     """
 
     serializer_class = CreatePayrollCycleSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
 
     def post(self, request, *args, **kwargs):
 
@@ -118,7 +132,7 @@ class PayrollCycleListAPIView(
     """
 
     serializer_class = PayrollCycleSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
     pagination_class = PayrollPagination
 
     def get_queryset(self):
@@ -146,7 +160,7 @@ class PayrollCycleDetailAPIView(
     """
 
     serializer_class = PayrollCycleSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
 
     def get_queryset(self):
 
@@ -170,7 +184,7 @@ class PayrollCycleActivateAPIView(
     """
 
     serializer_class = RemarksSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -215,7 +229,7 @@ class PayrollRunCreateAPIView(
     """
 
     serializer_class = CreatePayrollRunSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -264,7 +278,7 @@ class PayrollRunListAPIView(
     """
 
     serializer_class = PayrollRunSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
     pagination_class = PayrollPagination
 
     def get_queryset(self):
@@ -299,7 +313,7 @@ class PayrollRunDetailAPIView(
     """
 
     serializer_class = PayrollRunSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
 
     def get_queryset(self):
 
@@ -331,7 +345,7 @@ class PayrollRunProcessAPIView(
     """
 
     serializer_class = RemarksSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -380,7 +394,7 @@ class PayrollRunApproveAPIView(
     """
 
     serializer_class = RemarksSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollApprovePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -429,7 +443,7 @@ class PayrollRunFinalizeAPIView(
     """
 
     serializer_class = RemarksSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollApprovePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -455,6 +469,21 @@ class PayrollRunFinalizeAPIView(
         except DjangoValidationError as exc:
             _raise_drf(exc)
 
+        try:
+            notif_svc = NotificationService(company=payroll_run.company)
+            for slip in Payslip.objects.filter(payroll_run=payroll_run).select_related("employee__user_account"):
+                if slip.employee.user_account:
+                    notif_svc.send_notification(
+                        recipient=slip.employee.user_account,
+                        sender=request.user,
+                        title="Payslip Issued",
+                        message=f"Your payslip for {payroll_run.cycle.period_label} (Net: ₹{slip.net_salary}) has been issued.",
+                        notification_type=NotificationType.PAYROLL_PROCESSED,
+                        link="/payroll",
+                    )
+        except Exception:
+            pass
+
         return Response(
             {
                 "message": "Payroll run finalized. Payslips issued.",
@@ -478,7 +507,7 @@ class PayrollRunCancelAPIView(
     """
 
     serializer_class = RemarksSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -526,7 +555,7 @@ class PayrollItemListAPIView(
     """
 
     serializer_class = PayrollItemSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
     pagination_class = PayrollPagination
 
     def get_queryset(self):
@@ -556,7 +585,7 @@ class PayslipListAPIView(
     """
 
     serializer_class = PayslipSerializer
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (permissions.IsAuthenticated, HasPayrollViewPermission)
     pagination_class = PayrollPagination
 
     def get_queryset(self):
@@ -571,8 +600,10 @@ class PayslipListAPIView(
             .select_related(
                 "employee",
                 "payroll_run__cycle",
+                "payroll_run",
                 "issued_by",
             )
+            .prefetch_related("adjustments__created_by")
             .order_by("employee__employee_id")
         )
 
@@ -607,7 +638,153 @@ class MyPayslipListAPIView(
             )
             .select_related(
                 "payroll_run__cycle",
+                "payroll_run",
                 "issued_by",
             )
+            .prefetch_related("adjustments__created_by")
             .order_by("-created_at")
+        )
+
+
+# ==========================================================
+# EMPLOYEE SALARY — REVISE
+# ==========================================================
+
+class CanReviseEmployeeSalary(permissions.BasePermission):
+    """Allow HR/Payroll/Admin roles with employee.update or payroll.generate."""
+
+    def has_permission(self, request, view):
+        return (
+            HasPayrollGeneratePermission().has_permission(request, view)
+            or HasEmployeeUpdatePermission().has_permission(request, view)
+        )
+
+
+class EmployeeSalaryReviseAPIView(generics.GenericAPIView):
+    """
+    POST /api/payroll/employees/<pk>/salary/
+    Revise an employee's active base salary while preserving history.
+    """
+
+    serializer_class = ReviseEmployeeSalarySerializer
+    permission_classes = (permissions.IsAuthenticated, CanReviseEmployeeSalary)
+
+    def post(self, request, pk, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        company = get_user_company(request.user)
+        employee = get_object_or_404(Employee, pk=pk, company=company)
+        from core.utils import can_manage_employee_record
+        allowed, reason = can_manage_employee_record(request.user, employee)
+        if not allowed:
+            return Response({"error": reason}, status=status.HTTP_403_FORBIDDEN)
+        service = PayrollService(company=company, user=request.user)
+
+        try:
+            salary_record = service.revise_employee_salary(
+                employee=employee,
+                basic_salary=serializer.validated_data["basic_salary"],
+                effective_from=serializer.validated_data.get("effective_from"),
+                remarks=serializer.validated_data.get("remarks", "Salary revision"),
+            )
+        except DjangoValidationError as exc:
+            _raise_drf(exc)
+
+        return Response(
+            {
+                "message": "Employee salary updated successfully.",
+                "salary_record": EmployeeSalarySerializer(salary_record).data,
+                "basic_salary": str(salary_record.basic_salary),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+# ==========================================================
+# PAYSLIP ADJUSTMENTS — CREATE & DELETE (PROCESSED ONLY)
+# ==========================================================
+
+class PayslipAdjustmentCreateAPIView(generics.GenericAPIView):
+    """
+    POST /api/payroll/payslips/<pk>/adjust/
+    Apply an audited Bonus/Earning or Manual Deduction to a Processed payslip.
+    """
+
+    serializer_class = CreatePayrollAdjustmentSerializer
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
+
+    def post(self, request, pk, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        company = get_user_company(request.user)
+        payslip = get_object_or_404(
+            Payslip.objects.select_related("payroll_run", "employee", "company"),
+            pk=pk,
+            company=company,
+        )
+        from core.utils import can_manage_employee_record
+        allowed, reason = can_manage_employee_record(request.user, payslip.employee)
+        if not allowed:
+            return Response({"error": reason}, status=status.HTTP_403_FORBIDDEN)
+        service = PayrollService(company=company, user=request.user)
+
+        try:
+            adjustment, updated_payslip, updated_run = service.apply_payslip_adjustment(
+                payslip=payslip,
+                adjustment_type=serializer.validated_data["adjustment_type"],
+                title=serializer.validated_data["title"],
+                amount=serializer.validated_data["amount"],
+                reason=serializer.validated_data["reason"],
+            )
+        except DjangoValidationError as exc:
+            _raise_drf(exc)
+
+        return Response(
+            {
+                "message": "Payslip adjustment applied successfully.",
+                "adjustment": PayrollAdjustmentSerializer(adjustment).data,
+                "payslip": PayslipSerializer(updated_payslip).data,
+                "payroll_run": PayrollRunSerializer(updated_run).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class PayrollAdjustmentDeleteAPIView(generics.GenericAPIView):
+    """
+    DELETE /api/payroll/adjustments/<pk>/
+    Remove a manual adjustment while its payroll run is still Processed.
+    """
+
+    permission_classes = (permissions.IsAuthenticated, HasPayrollGeneratePermission)
+
+    def delete(self, request, pk, *args, **kwargs):
+        company = get_user_company(request.user)
+        adjustment = get_object_or_404(
+            PayrollAdjustment.objects.select_related("payroll_run", "payslip", "employee"),
+            pk=pk,
+            company=company,
+        )
+        from core.utils import can_manage_employee_record
+        allowed, reason = can_manage_employee_record(request.user, adjustment.employee)
+        if not allowed:
+            return Response({"error": reason}, status=status.HTTP_403_FORBIDDEN)
+        service = PayrollService(company=company, user=request.user)
+
+        try:
+            updated_payslip, updated_run = service.remove_payslip_adjustment(
+                adjustment=adjustment,
+            )
+        except DjangoValidationError as exc:
+            _raise_drf(exc)
+
+        return Response(
+            {
+                "message": "Payroll adjustment removed.",
+                "payslip": PayslipSerializer(updated_payslip).data,
+                "payroll_run": PayrollRunSerializer(updated_run).data,
+            },
+            status=status.HTTP_200_OK,
         )

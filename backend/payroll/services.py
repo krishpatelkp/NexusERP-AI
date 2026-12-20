@@ -1,13 +1,17 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 
 from .models import (
     CalculationType,
     ComponentType,
     EmployeeSalary,
+    PayrollAdjustment,
+    PayrollAdjustmentType,
     PayrollCycle,
     PayrollCycleStatus,
     PayrollItem,
@@ -15,6 +19,7 @@ from .models import (
     PayrollRunStatus,
     Payslip,
     PayslipStatus,
+    SalaryStructure,
     SalaryStructureComponent,
 )
 
@@ -402,7 +407,7 @@ class PayrollService:
 
                 # Calculate amount
                 if calc_type == CalculationType.FIXED:
-                    amount = Decimal(str(rate))
+                    amount = Decimal(str(rate)).quantize(Decimal("0.01"))
 
                 else:
                     # Percentage of basic salary
@@ -445,10 +450,42 @@ class PayrollService:
             )
 
             # ------------------------------------------
-            # NET SALARY
+            # UNPAID LEAVE (LOP) & NET SALARY
             # ------------------------------------------
 
-            net_salary = gross_salary - total_deductions
+            from leave_management.models import LeaveRequest
+            from leave_management.enums import ApprovalStatus as LeaveApprovalStatus
+
+            unpaid_leaves = LeaveRequest.objects.filter(
+                employee=employee,
+                company=self.company,
+                approval_status=LeaveApprovalStatus.APPROVED,
+                leave_type__is_paid=False,
+                start_date__lte=cycle.end_date,
+                end_date__gte=cycle.start_date,
+            )
+
+            lop_days = Decimal("0.0")
+            for lv in unpaid_leaves:
+                overlap_start = max(lv.start_date, cycle.start_date)
+                overlap_end = min(lv.end_date, cycle.end_date)
+                if overlap_end >= overlap_start:
+                    if lv.is_half_day:
+                        lop_days += Decimal("0.5")
+                    else:
+                        lop_days += Decimal((overlap_end - overlap_start).days + 1)
+
+            working_days_dec = Decimal(str(cycle.total_working_days))
+            lop_days = min(lop_days, working_days_dec)
+            present_days_dec = max(working_days_dec - lop_days, Decimal("0.0"))
+
+            if lop_days > Decimal("0.0") and working_days_dec > Decimal("0.0"):
+                lop_deduction = (
+                    gross_salary * lop_days / working_days_dec
+                ).quantize(Decimal("0.01"))
+                total_deductions += lop_deduction
+
+            net_salary = max(gross_salary - total_deductions, Decimal("0.00"))
 
             # ------------------------------------------
             # CREATE PAYSLIP
@@ -466,9 +503,9 @@ class PayrollService:
                 period_start=cycle.start_date,
                 period_end=cycle.end_date,
                 working_days=cycle.total_working_days,
-                present_days=cycle.total_working_days,
+                present_days=present_days_dec,
                 paid_leave_days=Decimal("0.0"),
-                loss_of_pay_days=Decimal("0.0"),
+                loss_of_pay_days=lop_days,
                 status=PayslipStatus.GENERATED,
             )
 
@@ -660,6 +697,10 @@ class PayrollService:
         # DELETE ALL GENERATED DATA
         # --------------------------------------------------
 
+        PayrollAdjustment.objects.filter(
+            payroll_run=payroll_run,
+        ).delete()
+
         Payslip.objects.filter(
             payroll_run=payroll_run,
         ).delete()
@@ -680,6 +721,200 @@ class PayrollService:
         payroll_run.save()
 
         return payroll_run
+
+    # ======================================================
+    # PHASE 8 — REVISE EMPLOYEE BASE SALARY
+    # ======================================================
+
+    @transaction.atomic
+    def revise_employee_salary(
+        self,
+        *,
+        employee,
+        basic_salary,
+        structure=None,
+        effective_from=None,
+        remarks="",
+    ):
+        """
+        Revise an employee's active salary cleanly while keeping history.
+        Past finalized payslips remain snapshotted and unaffected.
+        """
+        if employee.company != self.company:
+            raise ValidationError("Employee does not belong to this company.")
+
+        try:
+            new_basic = Decimal(str(basic_salary)).quantize(Decimal("0.01"))
+        except Exception:
+            raise ValidationError({"basic_salary": "Invalid basic salary amount."})
+
+        if new_basic <= Decimal("0.00"):
+            raise ValidationError({"basic_salary": "Basic salary must be greater than zero."})
+
+        eff_date = effective_from or timezone.localdate()
+
+        current_active = (
+            EmployeeSalary.objects
+            .select_related("structure")
+            .filter(employee=employee, company=self.company, is_active=True)
+            .order_by("-effective_from", "-id")
+        )
+
+        target_structure = structure
+        if target_structure is None:
+            latest = current_active.first()
+            target_structure = latest.structure if latest else None
+        if target_structure is None:
+            from accounts.bootstrap import ensure_default_salary_structure
+            target_structure = ensure_default_salary_structure(self.company)
+        elif target_structure.company != self.company:
+            raise ValidationError({"structure": "Salary structure does not belong to this company."})
+
+        for old in current_active:
+            old.is_active = False
+            if old.effective_to is None:
+                prev_day = eff_date - timedelta(days=1)
+                old.effective_to = max(old.effective_from, prev_day)
+            old.save()
+
+        salary_record = EmployeeSalary.objects.create(
+            company=self.company,
+            employee=employee,
+            structure=target_structure,
+            basic_salary=new_basic,
+            effective_from=eff_date,
+            remarks=(remarks or "Salary revision").strip(),
+            created_by=self.user,
+            is_active=True,
+        )
+
+        if employee.basic_salary != new_basic:
+            employee.basic_salary = new_basic
+            employee.save(update_fields=["basic_salary", "updated_at"])
+
+        return salary_record
+
+    # ======================================================
+    # PHASE 9 — AUDITED PAYSLIP ADJUSTMENTS (PROCESSED ONLY)
+    # ======================================================
+
+    def _recalculate_payslip_and_run(self, payslip):
+        """Recompute payslip & parent run totals from items, LOP, and adjustments."""
+        payroll_run = payslip.payroll_run
+        items = PayrollItem.objects.filter(
+            payroll_run=payroll_run,
+            employee=payslip.employee,
+        )
+
+        if items.exists():
+            base_gross = (
+                items.filter(component_type=ComponentType.EARNING)
+                .aggregate(s=Sum("amount"))["s"]
+                or Decimal("0.00")
+            )
+            base_deductions = (
+                items.filter(component_type=ComponentType.DEDUCTION)
+                .aggregate(s=Sum("amount"))["s"]
+                or Decimal("0.00")
+            )
+        else:
+            base_gross = payslip.basic_salary or Decimal("0.00")
+            base_deductions = Decimal("0.00")
+
+        lop_days = payslip.loss_of_pay_days or Decimal("0.0")
+        working_days_dec = Decimal(str(payslip.working_days or 0))
+        lop_deduction = Decimal("0.00")
+        if lop_days > Decimal("0.0") and working_days_dec > Decimal("0.0"):
+            lop_deduction = (base_gross * lop_days / working_days_dec).quantize(Decimal("0.01"))
+
+        adj_qs = PayrollAdjustment.objects.filter(payslip=payslip)
+        adj_earnings = (
+            adj_qs.filter(adjustment_type=PayrollAdjustmentType.EARNING)
+            .aggregate(s=Sum("amount"))["s"]
+            or Decimal("0.00")
+        )
+        adj_deductions = (
+            adj_qs.filter(adjustment_type=PayrollAdjustmentType.DEDUCTION)
+            .aggregate(s=Sum("amount"))["s"]
+            or Decimal("0.00")
+        )
+
+        payslip.gross_salary = (base_gross + adj_earnings).quantize(Decimal("0.01"))
+        payslip.total_deductions = (base_deductions + lop_deduction + adj_deductions).quantize(Decimal("0.01"))
+        payslip.net_salary = max(payslip.gross_salary - payslip.total_deductions, Decimal("0.00"))
+        payslip.save()
+
+        run_totals = Payslip.objects.filter(payroll_run=payroll_run).aggregate(
+            gross=Sum("gross_salary"),
+            ded=Sum("total_deductions"),
+            net=Sum("net_salary"),
+        )
+        payroll_run.total_gross = run_totals["gross"] or Decimal("0.00")
+        payroll_run.total_deductions = run_totals["ded"] or Decimal("0.00")
+        payroll_run.total_net = run_totals["net"] or Decimal("0.00")
+        payroll_run.save(update_fields=["total_gross", "total_deductions", "total_net", "updated_at"])
+        return payslip, payroll_run
+
+    @transaction.atomic
+    def apply_payslip_adjustment(
+        self,
+        *,
+        payslip,
+        adjustment_type,
+        title,
+        amount,
+        reason,
+    ):
+        """
+        Apply an audited one-time bonus or deduction to a payslip.
+        Strictly blocked unless the parent PayrollRun is in Processed status.
+        """
+        if payslip.company != self.company:
+            raise ValidationError("Payslip does not belong to this company.")
+
+        if payslip.payroll_run.status != PayrollRunStatus.PROCESSED:
+            raise ValidationError(
+                f"Adjustments are only allowed on Processed payroll runs before approval. "
+                f"Current run status: {payslip.payroll_run.status}."
+            )
+
+        try:
+            adj_amount = Decimal(str(amount)).quantize(Decimal("0.01"))
+        except Exception:
+            raise ValidationError({"amount": "Invalid adjustment amount."})
+
+        adjustment = PayrollAdjustment.objects.create(
+            company=self.company,
+            payroll_run=payslip.payroll_run,
+            payslip=payslip,
+            employee=payslip.employee,
+            adjustment_type=adjustment_type,
+            title=title,
+            amount=adj_amount,
+            reason=reason,
+            created_by=self.user,
+        )
+
+        payslip, payroll_run = self._recalculate_payslip_and_run(payslip)
+        return adjustment, payslip, payroll_run
+
+    @transaction.atomic
+    def remove_payslip_adjustment(self, *, adjustment):
+        """
+        Remove a previously applied adjustment while the run is still Processed.
+        """
+        if adjustment.company != self.company:
+            raise ValidationError("Adjustment does not belong to this company.")
+
+        if adjustment.payroll_run.status != PayrollRunStatus.PROCESSED:
+            raise ValidationError(
+                f"Adjustments cannot be removed once a run is {adjustment.payroll_run.status}."
+            )
+
+        payslip = adjustment.payslip
+        adjustment.delete()
+        payslip, payroll_run = self._recalculate_payslip_and_run(payslip)
+        return payslip, payroll_run
     
 
     

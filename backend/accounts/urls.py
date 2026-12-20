@@ -10,6 +10,10 @@ from .views import (
     ChangePasswordView,
     ForgotPasswordView,
     ResetPasswordView,
+    PermissionListView,
+    RoleListCreateView,
+    RoleDetailView,
+    WorkspaceUserListCreateView,
 )
 
 urlpatterns = [
@@ -93,6 +97,30 @@ urlpatterns = [
         "reset-password/",
         ResetPasswordView.as_view(),
         name="reset_password",
+    ),
+
+    # ─────────────────────────────────────────
+    # ROLES, PERMISSIONS & WORKSPACE USERS
+    # ─────────────────────────────────────────
+    path(
+        "permissions/",
+        PermissionListView.as_view(),
+        name="permission_list",
+    ),
+    path(
+        "roles/",
+        RoleListCreateView.as_view(),
+        name="role_list_create",
+    ),
+    path(
+        "roles/<int:pk>/",
+        RoleDetailView.as_view(),
+        name="role_detail",
+    ),
+    path(
+        "users/",
+        WorkspaceUserListCreateView.as_view(),
+        name="workspace_user_list_create",
     ),
 
 ]

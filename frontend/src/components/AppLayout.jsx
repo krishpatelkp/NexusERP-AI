@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { LayoutDashboard, Users, Clock, CalendarDays, Wallet, Package, CreditCard, BarChart3, Bot, Settings, LogOut, Bell, Check, CheckCheck } from 'lucide-react';
+import { LayoutDashboard, Users, Clock, CalendarDays, Wallet, Package, CreditCard, BarChart3, Bot, Settings, LogOut, Bell, CheckCheck } from 'lucide-react';
 const getPageTitle = (pathname, isAdmin) => {
     switch (pathname) {
         case '/dashboard':
@@ -30,7 +30,7 @@ const getPageTitle = (pathname, isAdmin) => {
     }
 };
 export const AppLayout = ({ children }) => {
-    const { user, isAdmin, logout } = useAuth();
+    const { user, isAdmin, hasPerm, hasAnyPerm, logout } = useAuth();
     const location = useLocation();
     const [showNotifications, setShowNotifications] = useState(false);
     const [notifications, setNotifications] = useState([]);
@@ -104,26 +104,28 @@ export const AppLayout = ({ children }) => {
         }
     };
 
+    const hasEmpProfile = Boolean(user?.employee_id);
     const adminNav = [
         { label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-        { label: 'Employees', path: '/employees', icon: Users },
-        { label: 'Attendance', path: '/attendance', icon: Clock },
-        { label: 'Leave Management', path: '/leave', icon: CalendarDays },
-        { label: 'Payroll', path: '/payroll', icon: Wallet },
-        { label: 'Inventory', path: '/inventory', icon: Package },
-        { label: 'Payments', path: '/payments', icon: CreditCard },
-        { label: 'Reports', path: '/reports', icon: BarChart3 },
-        { label: 'AI Copilot', path: '/ai', icon: Bot },
+        { label: 'Employees', path: '/employees', icon: Users, perms: ['employee.view', 'employee.create'] },
+        { label: 'Attendance', path: '/attendance', icon: Clock, perms: ['attendance.view', 'attendance.mark', 'attendance.approve'] },
+        { label: 'Leave Management', path: '/leave', icon: CalendarDays, perms: ['leave.view', 'leave.create', 'leave.approve', 'leave.reject'] },
+        { label: 'Payroll', path: '/payroll', icon: Wallet, show: hasAnyPerm(['payroll.view', 'payroll.generate', 'payroll.approve']) || hasEmpProfile },
+        { label: 'Inventory', path: '/inventory', icon: Package, show: hasAnyPerm(['inventory.view', 'inventory.create', 'inventory.update']) || hasEmpProfile },
+        { label: 'Payments', path: '/payments', icon: CreditCard, perms: ['payroll.view', 'payroll.approve'] },
+        { label: 'Reports', path: '/reports', icon: BarChart3, perms: ['reports.view'] },
+        { label: 'AI Copilot', path: '/ai', icon: Bot, perms: ['ai.chat'] },
         { label: 'Settings', path: '/settings', icon: Settings },
-    ];
+    ].filter((item) => (item.show !== undefined ? item.show : (!item.perms || hasAnyPerm(item.perms))));
     const employeeNav = [
         { label: 'My Dashboard', path: '/dashboard', icon: LayoutDashboard },
-        { label: 'My Attendance', path: '/attendance', icon: Clock },
-        { label: 'My Leave', path: '/leave', icon: CalendarDays },
-        { label: 'My Payslips', path: '/payroll', icon: Wallet },
-        { label: 'My Assets', path: '/inventory', icon: Package },
-        { label: 'AI Assistant', path: '/ai', icon: Bot },
-    ];
+        { label: 'My Attendance', path: '/attendance', icon: Clock, perms: ['attendance.mark', 'attendance.view'] },
+        { label: 'My Leave', path: '/leave', icon: CalendarDays, perms: ['leave.create', 'leave.view'] },
+        { label: 'My Payslips', path: '/payroll', icon: Wallet, show: hasEmpProfile || hasPerm('payroll.view') },
+        { label: 'My Assets', path: '/inventory', icon: Package, show: hasEmpProfile || hasPerm('inventory.view') },
+        { label: 'AI Assistant', path: '/ai', icon: Bot, perms: ['ai.chat'] },
+        { label: 'Settings', path: '/settings', icon: Settings },
+    ].filter((item) => (item.show !== undefined ? item.show : (!item.perms || hasAnyPerm(item.perms))));
     const navItems = isAdmin ? adminNav : employeeNav;
     const title = getPageTitle(location.pathname, isAdmin);
     const getInitials = (name, email) => {

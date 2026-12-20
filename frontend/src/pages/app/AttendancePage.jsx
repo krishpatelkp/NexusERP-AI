@@ -1,12 +1,14 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { api } from '../../services/api';
+import { api, getLocalDateString, formatTimeDisplay } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { CheckCircle2, LogIn, LogOut } from 'lucide-react';
 export default function AttendancePage() {
-    const { isAdmin, user } = useAuth();
+    const { user, hasPerm } = useAuth();
+    const canViewCompanyAttendance = hasPerm('attendance.view');
+    const canMarkAttendance = hasPerm('attendance.mark') || hasPerm('attendance.approve');
     // Admin Tab State
-    const [activeTab, setActiveTab] = useState('daily');
-    const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+    const [activeTab, setActiveTab] = useState(() => (canViewCompanyAttendance ? 'daily' : 'clock'));
+    const [selectedDate, setSelectedDate] = useState(getLocalDateString());
     const [dailyRecords, setDailyRecords] = useState([]);
     // Dashboard Stats State
     const [attDashboard, setAttDashboard] = useState({
@@ -34,8 +36,15 @@ export default function AttendancePage() {
         }, 1000);
         return () => clearInterval(timer);
     }, []);
+    // Keep activeTab valid when permissions load or change dynamically
+    useEffect(() => {
+        if (!canViewCompanyAttendance && activeTab !== 'clock') {
+            setActiveTab('clock');
+        }
+    }, [canViewCompanyAttendance, activeTab]);
     // Load Admin Daily Report
     const loadDailyReport = useCallback(async (dateStr) => {
+        if (!canViewCompanyAttendance) return;
         try {
             const records = await api.getDailyAttendance(dateStr);
             setDailyRecords(records);
@@ -43,9 +52,10 @@ export default function AttendancePage() {
         catch {
             setDailyRecords([]);
         }
-    }, []);
+    }, [canViewCompanyAttendance]);
     // Load Dashboard Stats
     const loadDashboard = useCallback(async () => {
+        if (!canViewCompanyAttendance) return;
         try {
             const dash = await api.getAttendanceDashboard();
             if (dash)
@@ -54,66 +64,53 @@ export default function AttendancePage() {
         catch {
             // Fallback
         }
-    }, []);
-    const formatTime = (ts) => {
-        if (!ts)
-            return '';
-        if (ts.includes('T') || ts.includes('-')) {
-            try {
-                return new Date(ts).toLocaleTimeString();
-            }
-            catch {
-                return ts;
-            }
-        }
-        return ts;
-    };
+    }, [canViewCompanyAttendance]);
+    const formatTime = (ts) => (ts ? formatTimeDisplay(ts) : '');
     const loadEmployeeData = useCallback(() => {
-        const empId = user?.employee_id || user?.employee_id_number || user?.id;
+        const empId = user?.employee_id;
+        const empCode = user?.employee_code;
         if (!empId) return;
+        const todayStr = getLocalDateString();
         api.getEmployeeAttendanceHistory(empId).then((history) => {
             const list = Array.isArray(history) ? history : history?.results || [];
             if (list && list.length > 0) {
                 setMyHistory(list);
-                const todayRec = list[0];
-                if (todayRec?.check_in) {
-                    setClockedIn(true);
-                    setCheckInTime(formatTime(todayRec.check_in));
-                }
-                if (todayRec?.check_out) {
-                    setClockedOut(true);
-                    setCheckOutTime(formatTime(todayRec.check_out));
+                const todayRec = list.find((r) => r.date === todayStr);
+                if (todayRec) {
+                    setClockedIn(!!todayRec.check_in);
+                    setCheckInTime(todayRec.check_in ? formatTime(todayRec.check_in) : null);
+                    setClockedOut(!!todayRec.check_out);
+                    setCheckOutTime(todayRec.check_out ? formatTime(todayRec.check_out) : null);
+                } else {
+                    setClockedIn(false);
+                    setClockedOut(false);
                 }
             }
             else {
-                api.getDailyAttendance().then((records) => {
+                api.getDailyAttendance(todayStr).then((records) => {
                     const rList = Array.isArray(records) ? records : records?.results || [];
                     if (rList && rList.length > 0) {
-                        const myRecords = rList.filter((r) => r.employee === user?.employee_id || r.employee_id === user?.employee_id || r.employee === user?.id || r.employee_id === user?.id);
+                        const myRecords = rList.filter((r) => r.employee === empId || r.employee_id === empId || (empCode && r.employee_id === empCode));
                         setMyHistory(myRecords);
-                        const todayRec = myRecords[0];
+                        const todayRec = myRecords.find((r) => r.date === todayStr || !r.date);
                         if (todayRec) {
-                            if (todayRec.check_in) {
-                                setClockedIn(true);
-                                setCheckInTime(formatTime(todayRec.check_in));
-                            }
-                            if (todayRec.check_out) {
-                                setClockedOut(true);
-                                setCheckOutTime(formatTime(todayRec.check_out));
-                            }
+                            setClockedIn(!!todayRec.check_in);
+                            setCheckInTime(todayRec.check_in ? formatTime(todayRec.check_in) : null);
+                            setClockedOut(!!todayRec.check_out);
+                            setCheckOutTime(todayRec.check_out ? formatTime(todayRec.check_out) : null);
                         }
                     }
                 }).catch(() => null);
             }
         }).catch(() => null);
-    }, [user?.employee_id, user?.employee_id_number, user?.id]);
+    }, [user?.employee_id, user?.employee_code]);
     useEffect(() => {
         loadEmployeeData();
-        if (isAdmin) {
+        if (canViewCompanyAttendance) {
             loadDailyReport(selectedDate);
             loadDashboard();
         }
-    }, [isAdmin, selectedDate, loadDailyReport, loadDashboard, loadEmployeeData]);
+    }, [canViewCompanyAttendance, selectedDate, loadDailyReport, loadDashboard, loadEmployeeData]);
     const handleDateChange = (e) => {
         const val = e.target.value;
         setSelectedDate(val);
@@ -121,14 +118,14 @@ export default function AttendancePage() {
     };
     const handleCheckIn = async () => {
         try {
-            const employeeId = user?.employee_id || user?.employee_id_number || user?.id;
+            const employeeId = user?.employee_id || null;
             const result = await api.checkIn(employeeId);
             if (result) {
                 setClockedIn(true);
                 setCheckInTime(new Date().toLocaleTimeString());
                 setErrorMsg(null);
                 loadEmployeeData();
-                if (isAdmin) {
+                if (canViewCompanyAttendance) {
                     loadDailyReport(selectedDate);
                     loadDashboard();
                 }
@@ -140,14 +137,14 @@ export default function AttendancePage() {
     };
     const handleCheckOut = async () => {
         try {
-            const employeeId = user?.employee_id || user?.employee_id_number || user?.id;
+            const employeeId = user?.employee_id || null;
             const result = await api.checkOut(employeeId);
             if (result) {
                 setClockedOut(true);
                 setCheckOutTime(new Date().toLocaleTimeString());
                 setErrorMsg(null);
                 loadEmployeeData();
-                if (isAdmin) {
+                if (canViewCompanyAttendance) {
                     loadDailyReport(selectedDate);
                     loadDashboard();
                 }
@@ -176,9 +173,9 @@ export default function AttendancePage() {
     const totalEmp = attDashboard.total_employees ?? 0;
 
     // ─────────────────────────────────────────
-    // ADMIN / HR VIEW
+    // COMPANY ATTENDANCE VIEW (requires attendance.view)
     // ─────────────────────────────────────────
-    if (isAdmin) {
+    if (canViewCompanyAttendance) {
         return (<div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
         {/* Title */}
         <div>
@@ -206,6 +203,7 @@ export default function AttendancePage() {
             }}>
             Tab 2 — Dashboard Analytics
           </button>
+          {canMarkAttendance && (
           <button onClick={() => setActiveTab('clock')} style={{
                 padding: '10px 20px',
                 background: activeTab === 'clock' ? '#000000' : 'transparent',
@@ -215,6 +213,7 @@ export default function AttendancePage() {
             }}>
             Tab 3 — Mark My Attendance
           </button>
+          )}
         </div>
 
         {/* TAB 1: DAILY REPORT */}
@@ -249,16 +248,16 @@ export default function AttendancePage() {
                   </thead>
                   <tbody>
                     {dailyRecords.map((r, i) => {
-                    const mins = r.working_minutes || (r.check_in && r.check_out ? 480 : 0);
+                    const mins = r.working_minutes ?? 0;
                     const hrs = (mins / 60).toFixed(1);
                     return (<tr key={r.id || i} style={{ borderBottom: '1px solid #E6E6E6' }}>
-                          <td style={{ padding: '14px 12px', fontWeight: 600 }}>EMP-{r.employee || i + 101}</td>
+                          <td style={{ padding: '14px 12px', fontWeight: 600 }}>{r.employee_id || `EMP-${r.employee || i + 101}`}</td>
                           <td style={{ padding: '14px 12px', fontWeight: 700, color: '#000000' }}>
                             {r.employee_name || `Employee #${r.employee}`}
                           </td>
-                          <td style={{ padding: '14px 12px', color: '#555' }}>{r.department_name || '—'}</td>
-                          <td style={{ padding: '14px 12px', color: '#137333', fontWeight: 600 }}>{r.check_in || '—'}</td>
-                          <td style={{ padding: '14px 12px', color: '#555' }}>{r.check_out || '—'}</td>
+                          <td style={{ padding: '14px 12px', color: '#555' }}>{r.department || r.department_name || '—'}</td>
+                          <td style={{ padding: '14px 12px', color: '#137333', fontWeight: 600 }}>{formatTimeDisplay(r.check_in)}</td>
+                          <td style={{ padding: '14px 12px', color: '#555' }}>{formatTimeDisplay(r.check_out)}</td>
                           <td style={{ padding: '14px 12px', fontWeight: 600 }}>{hrs} hrs</td>
                           <td style={{ padding: '14px 12px', color: r.late_minutes > 0 ? '#C5221F' : '#555' }}>
                             {r.late_minutes ? `${r.late_minutes} mins` : '0 mins'}
@@ -423,6 +422,7 @@ export default function AttendancePage() {
         </div>)}
 
       {/* Check In / Check Out Live Widget */}
+      {canMarkAttendance && (
       <div style={{ background: '#000000', color: '#ffffff', padding: 28, border: '1px solid #000000', borderRadius: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 20 }}>
           <div>
@@ -461,6 +461,7 @@ export default function AttendancePage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* 30 Days Attendance History Table */}
       <div style={{ background: '#ffffff', border: '1px solid #E6E6E6', padding: 24 }}>
@@ -481,12 +482,12 @@ export default function AttendancePage() {
             </thead>
             <tbody>
               {myHistory.map((h, i) => {
-            const mins = h.working_minutes || (h.check_in && h.check_out ? 480 : 0);
+            const mins = h.working_minutes ?? 0;
             const hrs = (mins / 60).toFixed(1);
             return (<tr key={h.id || i} style={{ borderBottom: '1px solid #E6E6E6' }}>
-                    <td style={{ padding: '12px 12px', fontWeight: 600 }}>{h.date || '2026-08-01'}</td>
-                    <td style={{ padding: '12px 12px', color: '#137333', fontWeight: 600 }}>{h.check_in || '09:00 AM'}</td>
-                    <td style={{ padding: '12px 12px', color: '#555' }}>{h.check_out || '06:00 PM'}</td>
+                    <td style={{ padding: '12px 12px', fontWeight: 600 }}>{h.date || '—'}</td>
+                    <td style={{ padding: '12px 12px', color: '#137333', fontWeight: 600 }}>{formatTimeDisplay(h.check_in)}</td>
+                    <td style={{ padding: '12px 12px', color: '#555' }}>{formatTimeDisplay(h.check_out)}</td>
                     <td style={{ padding: '12px 12px', fontWeight: 600 }}>{hrs} hrs</td>
                     <td style={{ padding: '12px 12px' }}>
                       {renderStatusBadge(h.status || 'PRESENT')}

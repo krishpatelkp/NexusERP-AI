@@ -123,7 +123,11 @@ class PaymentService:
         else:
             last_number = 0
 
-        payment_number = f"PAY-{year}-{last_number + 1:06d}"
+        next_num = last_number + 1
+        payment_number = f"PAY-{year}-{self.company.id:03d}-{next_num:04d}"
+        while Payment.objects.filter(payment_number=payment_number).exists():
+            next_num += 1
+            payment_number = f"PAY-{year}-{self.company.id:03d}-{next_num:04d}"
 
         # ------------------------------------------
         # Create Payment

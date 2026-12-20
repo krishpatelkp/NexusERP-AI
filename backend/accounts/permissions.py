@@ -33,25 +33,6 @@ class HasPermission(BasePermission):
 
 
 # ─────────────────────────────────────────
-# COMPANY PERMISSIONS
-# ─────────────────────────────────────────
-
-class HasCompanyViewPermission(HasPermission):
-    """Allows viewing company information."""
-    permission_code = "company.view"
-
-
-class HasCompanyUpdatePermission(HasPermission):
-    """Allows updating company information."""
-    permission_code = "company.update"
-
-
-class HasCompanySettingsPermission(HasPermission):
-    """Allows managing company settings."""
-    permission_code = "company.settings"
-
-
-# ─────────────────────────────────────────
 # EMPLOYEE PERMISSIONS
 # ─────────────────────────────────────────
 
@@ -109,11 +90,6 @@ class HasAttendanceApprovePermission(HasPermission):
     permission_code = "attendance.approve"
 
 
-class HasAttendanceExportPermission(HasPermission):
-    """Allows exporting attendance."""
-    permission_code = "attendance.export"
-
-
 # ─────────────────────────────────────────
 # LEAVE PERMISSIONS
 # ─────────────────────────────────────────
@@ -126,11 +102,6 @@ class HasLeaveCreatePermission(HasPermission):
 class HasLeaveViewPermission(HasPermission):
     """Allows viewing leave requests."""
     permission_code = "leave.view"
-
-
-class HasLeaveUpdatePermission(HasPermission):
-    """Allows updating leave requests."""
-    permission_code = "leave.update"
 
 
 class HasLeaveApprovePermission(HasPermission):
@@ -162,19 +133,9 @@ class HasPayrollViewPermission(HasPermission):
     permission_code = "payroll.view"
 
 
-class HasPayrollUpdatePermission(HasPermission):
-    """Allows updating payroll."""
-    permission_code = "payroll.update"
-
-
 class HasPayrollApprovePermission(HasPermission):
     """Allows approving payroll."""
     permission_code = "payroll.approve"
-
-
-class HasPayrollExportPermission(HasPermission):
-    """Allows exporting payroll."""
-    permission_code = "payroll.export"
 
 
 # ─────────────────────────────────────────
@@ -196,16 +157,6 @@ class HasInventoryUpdatePermission(HasPermission):
     permission_code = "inventory.update"
 
 
-class HasInventoryDeletePermission(HasPermission):
-    """Allows deleting inventory."""
-    permission_code = "inventory.delete"
-
-
-class HasInventoryExportPermission(HasPermission):
-    """Allows exporting inventory."""
-    permission_code = "inventory.export"
-
-
 # ─────────────────────────────────────────
 # REPORTS PERMISSIONS
 # ─────────────────────────────────────────
@@ -220,30 +171,6 @@ class HasReportsExportPermission(HasPermission):
     permission_code = "reports.export"
 
 
-class HasReportsSchedulePermission(HasPermission):
-    """Allows scheduling reports."""
-    permission_code = "reports.schedule"
-
-
-# ─────────────────────────────────────────
-# NOTIFICATION PERMISSIONS
-# ─────────────────────────────────────────
-
-class HasNotificationsViewPermission(HasPermission):
-    """Allows viewing notifications."""
-    permission_code = "notifications.view"
-
-
-class HasNotificationsSendPermission(HasPermission):
-    """Allows sending notifications."""
-    permission_code = "notifications.send"
-
-
-class HasNotificationsManagePermission(HasPermission):
-    """Allows managing notifications."""
-    permission_code = "notifications.manage"
-
-
 # ─────────────────────────────────────────
 # AI PERMISSIONS
 # ─────────────────────────────────────────
@@ -253,48 +180,13 @@ class HasAIChatPermission(HasPermission):
     permission_code = "ai.chat"
 
 
-class HasAIAnalyticsPermission(HasPermission):
-    """Allows running AI analytics."""
-    permission_code = "ai.analytics"
-
-
-class HasAIPredictionsPermission(HasPermission):
-    """Allows running AI predictions."""
-    permission_code = "ai.predictions"
-
-
-class HasAIOCRPermission(HasPermission):
-    """Allows using AI OCR."""
-    permission_code = "ai.ocr"
-
-
-class HasAIReportsPermission(HasPermission):
-    """Allows generating AI reports."""
-    permission_code = "ai.reports"
-
-
 # ─────────────────────────────────────────
 # SETTINGS PERMISSIONS
 # ─────────────────────────────────────────
 
-class HasSettingsViewPermission(HasPermission):
-    """Allows viewing system settings."""
-    permission_code = "settings.view"
-
-
-class HasSettingsUpdatePermission(HasPermission):
-    """Allows updating system settings."""
-    permission_code = "settings.update"
-
-
 class HasSettingsPermissionsPermission(HasPermission):
     """Allows managing role permissions."""
     permission_code = "settings.permissions"
-
-
-class HasSettingsAuditPermission(HasPermission):
-    """Allows viewing audit logs."""
-    permission_code = "settings.audit"
 
 
 # ─────────────────────────────────────────
@@ -507,3 +399,63 @@ class HasShiftDeletePermission(
     HasPermission,
 ):
     permission_code = "shift.delete"
+
+
+# ─────────────────────────────────────────
+# LEAVE PERMISSIONS
+# ─────────────────────────────────────────
+
+class HasLeaveViewPermission(HasPermission):
+    permission_code = "leave.view"
+
+
+class HasLeaveApprovePermission(HasPermission):
+    permission_code = "leave.approve"
+
+
+class HasLeaveRejectPermission(HasPermission):
+    permission_code = "leave.reject"
+
+
+# ─────────────────────────────────────────
+# PAYROLL & PAYMENTS PERMISSIONS
+# ─────────────────────────────────────────
+
+class HasPayrollViewPermission(HasPermission):
+    permission_code = "payroll.view"
+
+
+class HasPayrollGeneratePermission(HasPermission):
+    permission_code = "payroll.generate"
+
+
+class HasPayrollApprovePermission(HasPermission):
+    permission_code = "payroll.approve"
+
+
+# ─────────────────────────────────────────
+# INVENTORY PERMISSIONS
+# ─────────────────────────────────────────
+
+class HasInventoryViewPermission(HasPermission):
+    permission_code = "inventory.view"
+
+
+class HasInventoryCreatePermission(HasPermission):
+    permission_code = "inventory.create"
+
+
+class HasInventoryUpdatePermission(HasPermission):
+    permission_code = "inventory.update"
+
+
+# ─────────────────────────────────────────
+# REPORTS & SETTINGS PERMISSIONS
+# ─────────────────────────────────────────
+
+class HasReportsViewPermission(HasPermission):
+    permission_code = "reports.view"
+
+
+class HasSettingsPermissionsPermission(HasPermission):
+    permission_code = "settings.permissions"

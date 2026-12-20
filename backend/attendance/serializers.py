@@ -11,6 +11,7 @@ from employees.models import (
     Shift,
 )
 
+from core.utils import get_user_company
 from core.validators import (
     validate_non_empty_string,
     validate_trimmed_string,
@@ -395,24 +396,16 @@ class AttendanceSerializer(serializers.ModelSerializer):
         return attrs
     
 
-# ==========================================================
-# CHECK-IN SERIALIZER
-# ==========================================================
-
-class CheckInSerializer(serializers.Serializer):
+class _BaseAttendancePunchSerializer(serializers.Serializer):
     """
-    Employee check-in serializer.
+    Shared serializer base for employee check-in and check-out.
+    Enforces company isolation and employee ownership.
     """
 
     employee = serializers.PrimaryKeyRelatedField(
         queryset=Employee.objects.all(),
         required=False,
         allow_null=True,
-    )
-
-    check_in = serializers.DateTimeField(
-        required=False,
-        default=timezone.now,
     )
 
     remarks = serializers.CharField(
@@ -426,43 +419,66 @@ class CheckInSerializer(serializers.Serializer):
         value,
     ):
         return validate_trimmed_string(value)
-    
+
+    def validate_employee(self, value):
+        if value is None:
+            return value
+
+        request = self.context.get("request")
+        if not request or not getattr(request, "user", None):
+            return value
+
+        user = request.user
+        company = get_user_company(user)
+
+        if not user.is_superuser and (not company or value.company_id != company.id):
+            raise serializers.ValidationError(
+                "You can only record attendance for employees in your own company."
+            )
+
+        role_code = (getattr(getattr(user, "role", None), "role_code", "") or "").upper()
+        is_privileged = (
+            user.is_superuser
+            or user.is_staff
+            or role_code in {"ADMIN", "OWNER"}
+            or user.has_perm_code("attendance.approve")
+            or user.has_perm_code("attendance.update")
+        )
+        own_profile = getattr(user, "employee_profile", None)
+        if not is_privileged and own_profile and value.id != own_profile.id:
+            raise serializers.ValidationError(
+                "You can only record attendance for your own employee profile."
+            )
+
+        return value
+
+
+# ==========================================================
+# CHECK-IN SERIALIZER
+# ==========================================================
+
+class CheckInSerializer(_BaseAttendancePunchSerializer):
+    """
+    Employee check-in serializer.
+    """
+
+    check_in = serializers.DateTimeField(
+        required=False,
+        default=timezone.now,
+    )
+
 
 # ==========================================================
 # CHECK-OUT SERIALIZER
 # ==========================================================
 
 
-class CheckOutSerializer(serializers.Serializer):
+class CheckOutSerializer(_BaseAttendancePunchSerializer):
     """
     Serializer for employee check-out.
     """
-
-    employee = serializers.PrimaryKeyRelatedField(
-        queryset=Employee.objects.all(),
-        required=False,
-        allow_null=True,
-    )
 
     check_out = serializers.DateTimeField(
         required=False,
         default=timezone.now,
     )
-
-    remarks = serializers.CharField(
-        required=False,
-        allow_blank=True,
-        default="",
-    )
-
-    # ======================================================
-    # FIELD VALIDATION
-    # ======================================================
-
-    def validate_remarks(
-        self,
-        value,
-    ):
-        return validate_trimmed_string(
-            value,
-        )

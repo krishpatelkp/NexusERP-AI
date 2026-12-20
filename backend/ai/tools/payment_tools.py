@@ -26,6 +26,7 @@ class PaymentSummaryTool(BaseTool):
     """
 
     name = "payment_summary"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns high-level payment KPIs for a year: total payments processed, "
@@ -87,6 +88,7 @@ class PendingPaymentsTool(BaseTool):
     """
 
     name = "pending_payments"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns all pending or processing payments awaiting completion. "

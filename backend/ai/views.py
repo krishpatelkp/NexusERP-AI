@@ -22,6 +22,11 @@ class AIChatAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        if request.user.role is not None and not request.user.has_perm_code("ai.chat"):
+            return Response(
+                {"error": "You do not have permission to use AI Copilot."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = ChatRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

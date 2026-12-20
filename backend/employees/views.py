@@ -51,6 +51,7 @@ from .models import (
     EmployeeBankDetail, 
     EmployeeDocument,
     Shift,
+    EmployeeShiftAssignment,
 )
 
 from .serializers import (
@@ -468,7 +469,7 @@ class EmployeeListCreateAPIView(
         """
 
         company = get_user_company(self.request.user)
-        if 'company' in serializer.validated_data:
+        if self.request.user.is_superuser and 'company' in serializer.validated_data:
             emp = serializer.save()
             target_company = serializer.validated_data['company']
         elif company:
@@ -478,10 +479,10 @@ class EmployeeListCreateAPIView(
             from rest_framework.exceptions import ValidationError
             raise ValidationError({"company": "User is not associated with any active company."})
 
-        # Auto-initialize leave balances for the newly created employee
+        # Auto-initialize leave balances, default shift, and salary record for the newly created employee
+        from django.utils import timezone
         try:
             from leave_management.models import LeaveType, LeaveBalance
-            from django.utils import timezone
             from django.db.models import Q
             current_year = timezone.now().year
             for lt in LeaveType.objects.filter(Q(company=target_company) | Q(company__isnull=True), is_active=True):
@@ -495,6 +496,34 @@ class EmployeeListCreateAPIView(
                         "used_days": 0,
                         "remaining_days": lt.max_days_per_year,
                     }
+                )
+        except Exception:
+            pass
+
+        try:
+            default_shift = Shift.objects.filter(company=target_company, is_active=True).order_by("-is_default", "id").first()
+            if default_shift and not EmployeeShiftAssignment.objects.filter(employee=emp, is_active=True).exists():
+                EmployeeShiftAssignment.objects.create(
+                    employee=emp,
+                    shift=default_shift,
+                    effective_from=emp.joining_date or timezone.localdate(),
+                    is_active=True,
+                )
+        except Exception:
+            pass
+
+        try:
+            from accounts.bootstrap import ensure_default_salary_structure
+            from payroll.models import EmployeeSalary
+            if emp.basic_salary and emp.basic_salary > 0 and not EmployeeSalary.objects.filter(employee=emp, company=target_company, is_active=True).exists():
+                structure = ensure_default_salary_structure(target_company)
+                EmployeeSalary.objects.create(
+                    company=target_company,
+                    employee=emp,
+                    structure=structure,
+                    basic_salary=emp.basic_salary,
+                    effective_from=emp.joining_date or timezone.localdate(),
+                    is_active=True,
                 )
         except Exception:
             pass
@@ -555,6 +584,35 @@ class EmployeeRetrieveUpdateDestroyAPIView(
             for permission in permission_classes
         ]
 
+    def perform_update(self, serializer):
+        old_salary = serializer.instance.basic_salary
+        touches_comp_or_status = any(
+            k in serializer.validated_data for k in ("basic_salary", "employee_status", "is_active")
+        )
+        if touches_comp_or_status:
+            from core.utils import can_manage_employee_record
+            from rest_framework.exceptions import PermissionDenied
+            allowed, reason = can_manage_employee_record(self.request.user, serializer.instance)
+            if not allowed:
+                raise PermissionDenied(reason)
+
+        emp = serializer.save()
+        if (
+            "basic_salary" in serializer.validated_data
+            and emp.basic_salary is not None
+            and emp.basic_salary > 0
+            and emp.basic_salary != old_salary
+        ):
+            try:
+                from payroll.services import PayrollService
+                PayrollService(company=emp.company, user=self.request.user).revise_employee_salary(
+                    employee=emp,
+                    basic_salary=emp.basic_salary,
+                    remarks="Updated from employee profile",
+                )
+            except Exception:
+                pass
+
     def perform_destroy(self, instance):
         """
         Soft delete the employee.
@@ -563,13 +621,29 @@ class EmployeeRetrieveUpdateDestroyAPIView(
         Does not delete any related data.
         Attendance, payroll and documents are preserved.
         """
+        if instance.user_account_id and instance.user_account_id == self.request.user.id:
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({"error": "You cannot deactivate your own active employee profile."})
 
+        from core.utils import can_manage_employee_record
+        from rest_framework.exceptions import PermissionDenied
+        allowed, reason = can_manage_employee_record(self.request.user, instance)
+        if not allowed:
+            raise PermissionDenied(reason)
+
+        from django.utils import timezone
+        today = timezone.localdate()
         instance.is_active = False
         instance.employee_status = Employee.EmployeeStatus.RESIGNED
+        if not instance.resignation_date:
+            instance.resignation_date = (
+                max(today, instance.joining_date) if instance.joining_date else today
+            )
         instance.save(
             update_fields=[
                 "is_active",
                 "employee_status",
+                "resignation_date",
                 "updated_at",
             ]
         )

@@ -39,28 +39,16 @@ class Planner:
         self.client = client
         self.registry = registry
 
-    def plan(self, question: str) -> list:
+    def plan(self, question: str, user=None) -> list:
         """
         Given a user question, return an ordered list
-        of tool names to execute.
-
-        Parameters
-        ----------
-        question : str
-
-        Returns
-        -------
-        list of str
-            Tool names in execution order.
-
-        Raises
-        ------
-        PlannerException
-            If the LLM fails to return a valid plan.
+        of authorized tool names to execute.
         """
 
-        # Build the tool list description for the LLM
-        tool_descriptions = self.registry.list_for_llm()
+        # Build the authorized tool list description for the LLM
+        tool_descriptions = self.registry.list_for_llm(user=user)
+        if not tool_descriptions:
+            return []
 
         tool_list_text = "\n".join([
             f"- {t['name']}: {t['description']}"

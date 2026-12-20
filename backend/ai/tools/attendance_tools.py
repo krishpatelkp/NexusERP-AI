@@ -27,6 +27,7 @@ class AttendanceDashboardTool(BaseTool):
     """
 
     name = "attendance_dashboard"
+    required_permissions = ("attendance.view",)
 
     description = (
         "Returns today's live attendance KPIs: present count, absent count, "
@@ -87,6 +88,7 @@ class AttendanceSummaryTool(BaseTool):
     """
 
     name = "attendance_summary"
+    required_permissions = ("attendance.view",)
 
     description = (
         "Returns per-employee attendance totals for a given month and year. "
@@ -145,6 +147,7 @@ class AttendanceExceptionsTool(BaseTool):
     """
 
     name = "attendance_exceptions"
+    required_permissions = ("attendance.view",)
 
     description = (
         "Returns attendance records flagged as exceptions such as late arrivals, "

@@ -1,6 +1,9 @@
+from decimal import Decimal
 from rest_framework import serializers
 from .models import (
     EmployeeSalary,
+    PayrollAdjustment,
+    PayrollAdjustmentType,
     PayrollCycle,
     PayrollItem,
     PayrollRun,
@@ -283,6 +286,85 @@ class PayrollItemSerializer(
 
 
 # ==========================================================
+# PAYROLL ADJUSTMENT SERIALIZERS
+# ==========================================================
+
+class PayrollAdjustmentSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+
+    def get_created_by_name(self, obj):
+        if obj.created_by is None:
+            return None
+        return obj.created_by.username
+
+    class Meta:
+        model = PayrollAdjustment
+        fields = (
+            "id",
+            "adjustment_type",
+            "title",
+            "amount",
+            "reason",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class CreatePayrollAdjustmentSerializer(serializers.Serializer):
+    adjustment_type = serializers.ChoiceField(
+        choices=PayrollAdjustmentType.choices,
+        default=PayrollAdjustmentType.EARNING,
+    )
+    title = serializers.CharField(max_length=150)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    reason = serializers.CharField()
+
+    def validate_title(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Adjustment title is required.")
+        return cleaned
+
+    def validate_reason(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Audit reason is required.")
+        return cleaned
+
+
+# ==========================================================
+# EMPLOYEE SALARY REVISION SERIALIZERS
+# ==========================================================
+
+class EmployeeSalarySerializer(serializers.ModelSerializer):
+    structure_name = serializers.CharField(source="structure.name", read_only=True)
+
+    class Meta:
+        model = EmployeeSalary
+        fields = (
+            "id",
+            "employee",
+            "structure",
+            "structure_name",
+            "basic_salary",
+            "effective_from",
+            "effective_to",
+            "remarks",
+            "is_active",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class ReviseEmployeeSalarySerializer(serializers.Serializer):
+    basic_salary = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    effective_from = serializers.DateField(required=False)
+    remarks = serializers.CharField(required=False, allow_blank=True, default="Salary revision")
+
+
+# ==========================================================
 # PAYSLIP SERIALIZER
 # ==========================================================
 
@@ -293,7 +375,7 @@ class PayslipSerializer(
     Read serializer for Payslip.
 
     Includes employee info, salary summary,
-    attendance summary, and status.
+    attendance summary, audited adjustments, and status.
     """
 
     employee_id = serializers.CharField(
@@ -311,7 +393,26 @@ class PayslipSerializer(
         read_only=True,
     )
 
+    run_status = serializers.CharField(
+        source="payroll_run.status",
+        read_only=True,
+    )
+
+    employee_user_id = serializers.IntegerField(
+        source="employee.user_account_id",
+        read_only=True,
+        allow_null=True,
+    )
+
+    employee_authority_rank = serializers.SerializerMethodField()
+
+    def get_employee_authority_rank(self, obj):
+        from core.utils import get_employee_authority_rank
+        return get_employee_authority_rank(obj.employee)
+
     issued_by_name = serializers.SerializerMethodField()
+
+    adjustments = PayrollAdjustmentSerializer(many=True, read_only=True)
 
     def get_issued_by_name(self, obj):
         if obj.issued_by is None:
@@ -327,7 +428,10 @@ class PayslipSerializer(
             "employee_id",
             "employee_name",
             "payroll_run",
+            "run_status",
             "cycle_label",
+            "employee_user_id",
+            "employee_authority_rank",
             "basic_salary",
             "gross_salary",
             "total_deductions",
@@ -343,6 +447,7 @@ class PayslipSerializer(
             "issued_by_name",
             "issued_at",
             "remarks",
+            "adjustments",
             "created_at",
             "updated_at",
         )

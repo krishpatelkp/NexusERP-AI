@@ -17,6 +17,10 @@ export default function LiveExplorer() {
     const [notifications, setNotifications] = useState([]);
     const [search, setSearch] = useState('');
     const loadLiveData = useCallback(async () => {
+        if (!api.getToken()) {
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         setError(null);
         try {

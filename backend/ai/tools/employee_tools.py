@@ -23,6 +23,7 @@ class EmployeeSummaryTool(BaseTool):
     """
 
     name = "employee_summary"
+    required_permissions = ("employee.view",)
 
     description = (
         "Returns employee count, active count, inactive count, "
@@ -67,6 +68,7 @@ class EmployeesByDepartmentTool(BaseTool):
     """
 
     name = "employees_by_department"
+    required_permissions = ("employee.view",)
 
     description = (
         "Returns the count of active employees grouped by department. "
@@ -114,6 +116,7 @@ class EmployeeRegisterTool(BaseTool):
     """
 
     name = "employee_register"
+    required_permissions = ("employee.view",)
 
     description = (
         "Returns a list of employees. Supports optional filters: "

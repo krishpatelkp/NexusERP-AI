@@ -166,6 +166,20 @@ class AttendanceCalculationService:
 
         return attendance
 
+    def _to_local_date(self, dt):
+        """Convert a datetime (aware or naive) to its local calendar date."""
+        if timezone.is_aware(dt):
+            return timezone.localtime(dt).date()
+        return dt.date()
+
+    def _scheduled_end_datetime(self, attendance):
+        """Return aware scheduled end datetime, rolling over midnight for night shifts."""
+        end_date = attendance.date
+        if attendance.scheduled_end_time <= attendance.scheduled_start_time:
+            end_date = attendance.date + timedelta(days=1)
+        scheduled_end = datetime.combine(end_date, attendance.scheduled_end_time)
+        return timezone.make_aware(scheduled_end)
+
     # ======================================================
     # CHECK-IN
     # ======================================================
@@ -176,7 +190,8 @@ class AttendanceCalculationService:
         Process employee check-in.
         """
 
-        attendance = self.get_or_create_attendance()
+        attendance_date = self._to_local_date(check_in)
+        attendance = self.get_or_create_attendance(attendance_date=attendance_date)
 
         if attendance.check_in:
             raise ValidationError(
@@ -184,6 +199,8 @@ class AttendanceCalculationService:
             )
 
         attendance.check_in = check_in
+        attendance.status = AttendanceStatus.PRESENT
+        self.calculate_late_minutes(attendance)
 
         if remarks:
             attendance.remarks = remarks.strip()
@@ -199,10 +216,29 @@ class AttendanceCalculationService:
     @transaction.atomic
     def process_check_out(self, check_out, remarks=""):
         """
-        Process employee check-out.
+        Process employee check-out, including overnight shifts spanning midnight.
         """
 
-        attendance = self.get_or_create_attendance()
+        checkout_date = self._to_local_date(check_out)
+        attendance = Attendance.objects.filter(
+            employee=self.employee,
+            date=checkout_date,
+        ).first()
+
+        # Support overnight shift: checked in yesterday, checking out today after midnight
+        if attendance is None or attendance.check_in is None:
+            prev_attendance = Attendance.objects.filter(
+                employee=self.employee,
+                date=checkout_date - timedelta(days=1),
+                check_in__isnull=False,
+                check_out__isnull=True,
+            ).first()
+            if prev_attendance and check_out >= prev_attendance.check_in and (
+                check_out - prev_attendance.check_in
+            ) <= timedelta(hours=24):
+                attendance = prev_attendance
+            else:
+                attendance = self.get_or_create_attendance(attendance_date=checkout_date)
 
         if attendance.check_in is None:
             raise ValidationError(
@@ -300,12 +336,7 @@ class AttendanceCalculationService:
         if attendance.check_out is None:
             return 0
 
-        scheduled_end = datetime.combine(
-            attendance.date,
-            attendance.scheduled_end_time,
-        )
-
-        scheduled_end = timezone.make_aware(scheduled_end)
+        scheduled_end = self._scheduled_end_datetime(attendance)
 
         if attendance.check_out >= scheduled_end:
             attendance.early_exit_minutes = 0
@@ -330,12 +361,7 @@ class AttendanceCalculationService:
         if attendance.check_out is None:
             return 0
 
-        scheduled_end = datetime.combine(
-            attendance.date,
-            attendance.scheduled_end_time,
-        )
-
-        scheduled_end = timezone.make_aware(scheduled_end)
+        scheduled_end = self._scheduled_end_datetime(attendance)
 
         if attendance.check_out <= scheduled_end:
             attendance.overtime_minutes = 0

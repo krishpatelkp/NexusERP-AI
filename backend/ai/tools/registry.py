@@ -95,20 +95,9 @@ class ToolRegistry:
         """
         return list(self._tools.keys())
 
-    def list_for_llm(self) -> list:
+    def list_for_llm(self, user=None) -> list:
         """
-        Returns a list of dicts describing all tools.
-        Used to build the system prompt so the LLM
-        knows what tools it can choose from.
-
-        Example output:
-        [
-            {
-                "name": "employee_summary",
-                "description": "Returns employee count and status."
-            },
-            ...
-        ]
+        Returns a list of dicts describing authorized tools for the given user.
         """
         return [
             {
@@ -116,6 +105,7 @@ class ToolRegistry:
                 "description": cls.description,
             }
             for name, cls in self._tools.items()
+            if user is None or cls.user_has_access(user)
         ]
 
     def __contains__(self, name: str) -> bool:

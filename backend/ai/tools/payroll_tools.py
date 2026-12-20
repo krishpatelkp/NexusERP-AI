@@ -27,6 +27,7 @@ class PayrollSummaryTool(BaseTool):
     """
 
     name = "payroll_summary"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns high-level payroll KPIs for a year: total payslips generated, "
@@ -98,6 +99,7 @@ class PayrollRegisterTool(BaseTool):
     """
 
     name = "payroll_register"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns a list of payslips with optional filters for month, year, "
@@ -195,6 +197,7 @@ class DepartmentSalaryCostTool(BaseTool):
     """
 
     name = "department_salary_cost"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns total salary cost broken down by department with optional "

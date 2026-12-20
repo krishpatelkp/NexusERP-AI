@@ -305,28 +305,27 @@ def generate_employee_id(company):
 
     Format: EMP000001, EMP000002, EMP000003 ...
 
-    Uses the highest existing employee_id number
-    instead of count() to avoid race conditions
-    and gaps caused by rollbacks.
+    Parses all numeric EMPxxxxxx IDs in Python so locale collation
+    (e.g., hyphenated bootstrap IDs like EMP-A1B2) never shadows numeric IDs.
     """
+    import re
 
-    last = (
-        Employee.objects
-        .filter(company=company)
-        .order_by("-employee_id")
-        .values_list("employee_id", flat=True)
-        .first()
+    existing_ids = list(
+        Employee.objects.filter(company=company).values_list("employee_id", flat=True)
     )
+    existing_set = set(existing_ids)
 
-    if last:
-        try:
-            last_number = int(last.replace("EMP", ""))
-        except ValueError:
-            last_number = 0
-    else:
-        last_number = 0
+    max_num = 0
+    for eid in existing_ids:
+        match = re.fullmatch(r"EMP(\d+)", str(eid).strip())
+        if match:
+            max_num = max(max_num, int(match.group(1)))
 
-    return f"EMP{last_number + 1:06d}"
+    next_num = max_num + 1
+    while f"EMP{next_num:06d}" in existing_set:
+        next_num += 1
+
+    return f"EMP{next_num:06d}"
 
 
 # ==========================================================

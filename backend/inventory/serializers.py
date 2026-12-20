@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from core.utils import get_user_company
 from employees.models import Employee
 
 from .models import (
@@ -18,7 +19,7 @@ class AssetCategorySerializer(
     serializers.ModelSerializer,
 ):
     """
-    Read serializer for AssetCategory.
+    Serializer for AssetCategory (list & create).
     """
 
     class Meta:
@@ -35,14 +36,24 @@ class AssetCategorySerializer(
             "updated_at",
         )
 
-        read_only_fields = fields
+        read_only_fields = ("id", "company", "is_active", "created_at", "updated_at")
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Category name is required.")
+        request = self.context.get("request")
+        company = get_user_company(request.user) if request else None
+        if company and AssetCategory.objects.filter(company=company, name__iexact=name).exists():
+            raise serializers.ValidationError("A category with this name already exists in your company.")
+        return name
 
 
 class VendorSerializer(
     serializers.ModelSerializer,
 ):
     """
-    Read serializer for Vendor.
+    Serializer for Vendor (list & create).
     """
 
     class Meta:
@@ -64,7 +75,17 @@ class VendorSerializer(
             "updated_at",
         )
 
-        read_only_fields = fields
+        read_only_fields = ("id", "company", "is_active", "created_at", "updated_at")
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Vendor name is required.")
+        request = self.context.get("request")
+        company = get_user_company(request.user) if request else None
+        if company and Vendor.objects.filter(company=company, name__iexact=name).exists():
+            raise serializers.ValidationError("A vendor with this name already exists in your company.")
+        return name
 
 
 # ==========================================================
@@ -87,11 +108,30 @@ class AssetSerializer(
     )
 
     vendor_name = serializers.SerializerMethodField()
+    assigned_to_name = serializers.SerializerMethodField()
+    assigned_date = serializers.SerializerMethodField()
 
     def get_vendor_name(self, obj):
         if obj.vendor is None:
             return None
         return obj.vendor.name
+
+    def _active_assignment(self, obj):
+        return (
+            obj.assignments
+            .filter(returned_date__isnull=True)
+            .select_related("employee")
+            .order_by("-assigned_date", "-id")
+            .first()
+        )
+
+    def get_assigned_to_name(self, obj):
+        assign = self._active_assignment(obj)
+        return assign.employee.full_name if assign and assign.employee else None
+
+    def get_assigned_date(self, obj):
+        assign = self._active_assignment(obj)
+        return str(assign.assigned_date) if assign and assign.assigned_date else None
 
     class Meta:
 
@@ -104,6 +144,8 @@ class AssetSerializer(
             "category_name",
             "vendor",
             "vendor_name",
+            "assigned_to_name",
+            "assigned_date",
             "asset_tag",
             "name",
             "serial_number",

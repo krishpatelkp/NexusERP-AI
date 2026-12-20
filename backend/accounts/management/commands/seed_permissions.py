@@ -9,23 +9,6 @@ from accounts.models import Permission
 
 PERMISSIONS = [
 
-    # Company
-    {
-        "permission_name": "View Company",
-        "permission_code": "company.view",
-        "description": "View company information",
-    },
-    {
-        "permission_name": "Update Company",
-        "permission_code": "company.update",
-        "description": "Update company information",
-    },
-    {
-        "permission_name": "Company Settings",
-        "permission_code": "company.settings",
-        "description": "Manage company settings",
-    },
-
     # Employee
     {
         "permission_name": "Create Employee",
@@ -79,11 +62,6 @@ PERMISSIONS = [
         "permission_code": "attendance.approve",
         "description": "Approve attendance entries",
     },
-    {
-        "permission_name": "Export Attendance",
-        "permission_code": "attendance.export",
-        "description": "Export attendance data",
-    },
 
     # Leave
     {
@@ -95,11 +73,6 @@ PERMISSIONS = [
         "permission_name": "View Leave",
         "permission_code": "leave.view",
         "description": "View leave records",
-    },
-    {
-        "permission_name": "Update Leave",
-        "permission_code": "leave.update",
-        "description": "Update leave requests",
     },
     {
         "permission_name": "Approve Leave",
@@ -129,19 +102,9 @@ PERMISSIONS = [
         "description": "View payroll records",
     },
     {
-        "permission_name": "Update Payroll",
-        "permission_code": "payroll.update",
-        "description": "Update payroll",
-    },
-    {
         "permission_name": "Approve Payroll",
         "permission_code": "payroll.approve",
         "description": "Approve payroll",
-    },
-    {
-        "permission_name": "Export Payroll",
-        "permission_code": "payroll.export",
-        "description": "Export payroll data",
     },
 
     # Inventory
@@ -160,16 +123,6 @@ PERMISSIONS = [
         "permission_code": "inventory.update",
         "description": "Update inventory records",
     },
-    {
-        "permission_name": "Delete Inventory",
-        "permission_code": "inventory.delete",
-        "description": "Delete inventory items",
-    },
-    {
-        "permission_name": "Export Inventory",
-        "permission_code": "inventory.export",
-        "description": "Export inventory data",
-    },
 
     # Reports
     {
@@ -182,28 +135,6 @@ PERMISSIONS = [
         "permission_code": "reports.export",
         "description": "Export reports",
     },
-    {
-        "permission_name": "Schedule Reports",
-        "permission_code": "reports.schedule",
-        "description": "Schedule reports",
-    },
-
-    # Notifications
-    {
-        "permission_name": "View Notifications",
-        "permission_code": "notifications.view",
-        "description": "View notifications",
-    },
-    {
-        "permission_name": "Send Notifications",
-        "permission_code": "notifications.send",
-        "description": "Send notifications",
-    },
-    {
-        "permission_name": "Manage Notifications",
-        "permission_code": "notifications.manage",
-        "description": "Manage notifications",
-    },
 
     # AI
     {
@@ -211,47 +142,12 @@ PERMISSIONS = [
         "permission_code": "ai.chat",
         "description": "Access AI Business Copilot",
     },
-    {
-        "permission_name": "AI Analytics",
-        "permission_code": "ai.analytics",
-        "description": "Run AI analytics",
-    },
-    {
-        "permission_name": "AI Predictions",
-        "permission_code": "ai.predictions",
-        "description": "Access AI predictions",
-    },
-    {
-        "permission_name": "AI OCR",
-        "permission_code": "ai.ocr",
-        "description": "Process invoices using OCR",
-    },
-    {
-        "permission_name": "AI Reports",
-        "permission_code": "ai.reports",
-        "description": "Generate AI reports",
-    },
 
     # Settings
-    {
-        "permission_name": "View Settings",
-        "permission_code": "settings.view",
-        "description": "View system settings",
-    },
-    {
-        "permission_name": "Update Settings",
-        "permission_code": "settings.update",
-        "description": "Update system settings",
-    },
     {
         "permission_name": "Manage Permissions",
         "permission_code": "settings.permissions",
         "description": "Manage role permissions",
-    },
-    {
-        "permission_name": "View Audit Log",
-        "permission_code": "settings.audit",
-        "description": "View system audit log",
     },
     # Department
     {

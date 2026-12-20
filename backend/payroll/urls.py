@@ -17,6 +17,9 @@ from .views import (
     PayrollItemListAPIView,
     PayslipListAPIView,
     MyPayslipListAPIView,
+    EmployeeSalaryReviseAPIView,
+    PayslipAdjustmentCreateAPIView,
+    PayrollAdjustmentDeleteAPIView,
 )
 
 urlpatterns = [
@@ -119,5 +122,27 @@ urlpatterns = [
         "my-payslips/",
         MyPayslipListAPIView.as_view(),
         name="my-payslips",
+    ),
+
+    # ======================================================
+    # SALARY REVISION & AUDITED PAYSLIP ADJUSTMENTS
+    # ======================================================
+
+    path(
+        "employees/<int:pk>/salary/",
+        EmployeeSalaryReviseAPIView.as_view(),
+        name="employee-salary-revise",
+    ),
+
+    path(
+        "payslips/<int:pk>/adjust/",
+        PayslipAdjustmentCreateAPIView.as_view(),
+        name="payslip-adjust",
+    ),
+
+    path(
+        "adjustments/<int:pk>/",
+        PayrollAdjustmentDeleteAPIView.as_view(),
+        name="payroll-adjustment-delete",
     ),
 ]

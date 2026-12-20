@@ -2,12 +2,19 @@ from django.shortcuts import get_object_or_404
 
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
-from rest_framework.generics import ListAPIView, RetrieveAPIView
+from rest_framework.generics import ListAPIView, ListCreateAPIView, RetrieveAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import (
+    HasInventoryViewPermission,
+    HasInventoryCreatePermission,
+    HasInventoryUpdatePermission,
+)
 from core.utils import get_user_company
+from notifications.models import NotificationType
+from notifications.services import NotificationService
 
 from .models import (
     Asset,
@@ -49,14 +56,19 @@ def _raise_drf(exc):
 # ASSET CATEGORY — LIST
 # ==========================================================
 
-class AssetCategoryListAPIView(ListAPIView):
+class AssetCategoryListAPIView(ListCreateAPIView):
     """
-    GET /api/inventory/categories/
+    GET /api/inventory/categories/   (requires inventory.view)
+    POST /api/inventory/categories/  (requires inventory.create)
     """
 
     serializer_class = AssetCategorySerializer
-    permission_classes = [IsAuthenticated]
     pagination_class = InventoryPagination
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsAuthenticated(), HasInventoryCreatePermission()]
+        return [IsAuthenticated(), HasInventoryViewPermission()]
 
     def get_queryset(self):
         return (
@@ -68,19 +80,27 @@ class AssetCategoryListAPIView(ListAPIView):
             .order_by("name")
         )
 
+    def perform_create(self, serializer):
+        serializer.save(company=get_user_company(self.request.user), is_active=True)
+
 
 # ==========================================================
-# VENDOR — LIST
+# VENDOR — LIST & CREATE
 # ==========================================================
 
-class VendorListAPIView(ListAPIView):
+class VendorListAPIView(ListCreateAPIView):
     """
-    GET /api/inventory/vendors/
+    GET /api/inventory/vendors/   (requires inventory.view)
+    POST /api/inventory/vendors/  (requires inventory.create)
     """
 
     serializer_class = VendorSerializer
-    permission_classes = [IsAuthenticated]
     pagination_class = InventoryPagination
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsAuthenticated(), HasInventoryCreatePermission()]
+        return [IsAuthenticated(), HasInventoryViewPermission()]
 
     def get_queryset(self):
         return (
@@ -91,6 +111,9 @@ class VendorListAPIView(ListAPIView):
             )
             .order_by("name")
         )
+
+    def perform_create(self, serializer):
+        serializer.save(company=get_user_company(self.request.user), is_active=True)
 
 
 # ==========================================================
@@ -111,16 +134,22 @@ class AssetListAPIView(ListAPIView):
     pagination_class = InventoryPagination
 
     def get_queryset(self):
-
+        company = get_user_company(self.request.user)
         queryset = (
             Asset.objects
             .filter(
-                company=get_user_company(self.request.user),
+                company=company,
                 is_active=True,
             )
             .select_related("category", "vendor")
             .order_by("category", "asset_tag")
         )
+
+        if not self.request.user.has_perm_code("inventory.view"):
+            emp_profile = getattr(self.request.user, "employee_profile", None)
+            if not emp_profile:
+                return queryset.none()
+            queryset = queryset.filter(assignments__employee=emp_profile, assignments__returned_date__isnull=True).distinct()
 
         status_param = self.request.query_params.get("status")
         if status_param:
@@ -146,9 +175,16 @@ class AssetDetailAPIView(RetrieveAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return Asset.objects.filter(
+        qs = Asset.objects.filter(
             company=get_user_company(self.request.user),
-        )
+            is_active=True,
+        ).select_related("category", "vendor")
+        if not self.request.user.has_perm_code("inventory.view"):
+            emp_profile = getattr(self.request.user, "employee_profile", None)
+            if not emp_profile:
+                return qs.none()
+            qs = qs.filter(assignments__employee=emp_profile, assignments__returned_date__isnull=True).distinct()
+        return qs
 
 
 # ==========================================================
@@ -160,7 +196,7 @@ class CreateAssetAPIView(APIView):
     POST /api/inventory/assets/create/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryCreatePermission]
 
     def post(self, request, *args, **kwargs):
 
@@ -206,7 +242,7 @@ class AssignAssetAPIView(APIView):
     POST /api/inventory/assets/<id>/assign/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryUpdatePermission]
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -234,6 +270,19 @@ class AssignAssetAPIView(APIView):
         except Exception as exc:
             _raise_drf(exc)
 
+        try:
+            if data["employee"].user_account:
+                NotificationService(company=asset.company).send_notification(
+                    recipient=data["employee"].user_account,
+                    sender=request.user,
+                    title="Asset Assigned",
+                    message=f"Asset {asset.name} ({asset.asset_tag}) has been assigned to you.",
+                    notification_type=NotificationType.ASSET_ASSIGNED,
+                    link="/inventory",
+                )
+        except Exception:
+            pass
+
         return Response(
             AssetAssignmentSerializer(assignment).data,
             status=status.HTTP_201_CREATED,
@@ -249,7 +298,7 @@ class ReturnAssetAPIView(APIView):
     POST /api/inventory/assets/<id>/return/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryUpdatePermission]
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -291,7 +340,7 @@ class ScheduleMaintenanceAPIView(APIView):
     POST /api/inventory/assets/<id>/maintenance/schedule/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryUpdatePermission]
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -336,7 +385,7 @@ class CompleteMaintenanceAPIView(APIView):
     POST /api/inventory/maintenance/<id>/complete/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryUpdatePermission]
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -378,7 +427,7 @@ class RetireAssetAPIView(APIView):
     POST /api/inventory/assets/<id>/retire/
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryUpdatePermission]
 
     def post(self, request, pk, *args, **kwargs):
 
@@ -427,13 +476,19 @@ class AssetAssignmentListAPIView(ListAPIView):
     pagination_class = InventoryPagination
 
     def get_queryset(self):
-
+        company = get_user_company(self.request.user)
         queryset = (
             AssetAssignment.objects
-            .filter(company=get_user_company(self.request.user))
+            .filter(company=company)
             .select_related("asset", "employee")
             .order_by("-assigned_date")
         )
+
+        if not self.request.user.has_perm_code("inventory.view"):
+            emp_profile = getattr(self.request.user, "employee_profile", None)
+            if not emp_profile:
+                return queryset.none()
+            queryset = queryset.filter(employee=emp_profile)
 
         asset_param = self.request.query_params.get("asset")
         if asset_param:
@@ -464,7 +519,7 @@ class AssetMaintenanceListAPIView(ListAPIView):
     """
 
     serializer_class = AssetMaintenanceSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasInventoryViewPermission]
     pagination_class = InventoryPagination
 
     def get_queryset(self):

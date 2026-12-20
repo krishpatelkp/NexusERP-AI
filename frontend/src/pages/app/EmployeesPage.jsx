@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { api } from '../../services/api';
-import { Search, Eye, X, ChevronLeft, ChevronRight, UserPlus, Mail, Phone, CheckCircle, AlertCircle, Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, getLocalDateString } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { Search, Eye, X, ChevronLeft, ChevronRight, UserPlus, Mail, Phone, CheckCircle, AlertCircle, Loader2, Pencil, Download, UserX } from 'lucide-react';
 export default function EmployeesPage() {
+    const { user, isFullAdmin, authorityRank, hasPerm } = useAuth();
+    const canViewEmployees = hasPerm('employee.view');
+    const canCreateEmployee = hasPerm('employee.create');
+    const canEditSalary = hasPerm('employee.update') || hasPerm('payroll.generate');
+    const canDeleteEmployee = hasPerm('employee.delete');
+    const canExportEmployees = hasPerm('employee.export') || hasPerm('reports.export');
     const [employees, setEmployees] = useState([]);
     const [departments, setDepartments] = useState([]);
     const [designations, setDesignations] = useState([]);
@@ -12,6 +19,16 @@ export default function EmployeesPage() {
     // Detail Panel Drawer State
     const [selectedEmp, setSelectedEmp] = useState(null);
     const [panelOpen, setPanelOpen] = useState(false);
+    // Salary Revision State
+    const [editingSalary, setEditingSalary] = useState(false);
+    const [salaryDraft, setSalaryDraft] = useState('');
+    const [salaryRemarks, setSalaryRemarks] = useState('');
+    const [salaryBusy, setSalaryBusy] = useState(false);
+    const [salaryMsg, setSalaryMsg] = useState(null);
+    const [salaryErr, setSalaryErr] = useState(null);
+    const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+    const [deactivating, setDeactivating] = useState(false);
+    const [exportBusy, setExportBusy] = useState(false);
     // Add Employee Modal State
     const [addModalOpen, setAddModalOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -26,7 +43,7 @@ export default function EmployeesPage() {
         marital_status: 'Single',
         blood_group: 'O+',
         date_of_birth: '1998-01-01',
-        joining_date: new Date().toISOString().split('T')[0],
+        joining_date: getLocalDateString(),
         department: 1,
         designation: 1,
         employment_type: 'Full-Time',
@@ -35,10 +52,10 @@ export default function EmployeesPage() {
     // Pagination State
     const [currentPage, setCurrentPage] = useState(1);
     const pageSize = 20;
-    const loadData = async () => {
+    const loadData = useCallback(async () => {
         try {
             const [empData, deptData, desigData] = await Promise.all([
-                api.getEmployees().catch(() => []),
+                canViewEmployees ? api.getEmployees().catch(() => []) : Promise.resolve([]),
                 api.getDepartments().catch(() => []),
                 api.getDesignations().catch(() => []),
             ]);
@@ -55,15 +72,15 @@ export default function EmployeesPage() {
         finally {
             setLoading(false);
         }
-    };
+    }, [canViewEmployees]);
     useEffect(() => {
         loadData();
-    }, []);
+    }, [loadData]);
     // Filtering Logic
     const filtered = employees.filter((emp) => {
         const term = search.toLowerCase();
         const name = `${emp.first_name || ''} ${emp.last_name || ''} ${emp.username || ''}`.toLowerCase();
-        const empId = `EMP-${emp.id || ''}`.toLowerCase();
+        const empId = `${emp.employee_id || ''} EMP-${emp.id || ''}`.toLowerCase();
         const matchesSearch = name.includes(term) || empId.includes(term);
         const deptName = (emp.department_name || emp.department || '').toString();
         const matchesDept = selectedDept === 'ALL' || deptName === selectedDept;
@@ -80,6 +97,69 @@ export default function EmployeesPage() {
     const handleOpenDetail = (emp) => {
         setSelectedEmp(emp);
         setPanelOpen(true);
+        setEditingSalary(false);
+        setSalaryDraft(emp.basic_salary ? String(emp.basic_salary) : '50000');
+        setSalaryRemarks('');
+        setSalaryMsg(null);
+        setSalaryErr(null);
+        setConfirmDeactivate(false);
+    };
+
+    const handleDeactivateEmployee = async () => {
+        if (!selectedEmp) return;
+        setDeactivating(true);
+        setSalaryErr(null);
+        try {
+            await api.deactivateEmployee(selectedEmp.id);
+            setSelectedEmp((prev) => prev ? { ...prev, is_active: false, employee_status: 'Resigned', status: 'Resigned' } : prev);
+            setConfirmDeactivate(false);
+            setSalaryMsg('Employee deactivated (status set to Resigned).');
+            await loadData();
+        } catch (err) {
+            setSalaryErr(err.message || 'Failed to deactivate employee.');
+        } finally {
+            setDeactivating(false);
+        }
+    };
+
+    const handleExportEmployees = async (fmt) => {
+        setExportBusy(true);
+        try {
+            await api.exportModule('employees', fmt);
+        } catch (err) {
+            setFormError(err.message || 'Export failed.');
+        } finally {
+            setExportBusy(false);
+        }
+    };
+
+    const handleSaveSalary = async (e) => {
+        e.preventDefault();
+        if (!selectedEmp) return;
+        const val = Number(salaryDraft);
+        if (!val || val <= 0) {
+            setSalaryErr('Basic salary must be greater than zero.');
+            return;
+        }
+        setSalaryBusy(true);
+        setSalaryErr(null);
+        setSalaryMsg(null);
+        try {
+            const res = await api.updateEmployeeSalary(selectedEmp.id, {
+                basic_salary: val,
+                remarks: salaryRemarks.trim() || 'Salary revision',
+            });
+            const updatedBasic = Number(res?.basic_salary || val);
+            setSelectedEmp((prev) => prev ? { ...prev, basic_salary: updatedBasic } : prev);
+            setEditingSalary(false);
+            setSalaryRemarks('');
+            setSalaryMsg('Active salary updated for upcoming payroll runs.');
+            await loadData();
+        } catch (err) {
+            setSalaryErr(err.message || 'Failed to update employee salary.');
+        } finally {
+            setSalaryBusy(false);
+        }
     };
     const handleAddSubmit = async (e) => {
         e.preventDefault();
@@ -91,7 +171,7 @@ export default function EmployeesPage() {
                 first_name: formData.first_name,
                 last_name: formData.last_name,
                 email: formData.email,
-                phone: (formData.phone || '+919876543210').replace(/[\s\-\(\)]/g, ''),
+                phone: (formData.phone || '+919876543210').replace(/[\s\-()]/g, ''),
                 gender: formData.gender,
                 marital_status: formData.marital_status,
                 blood_group: formData.blood_group,
@@ -118,7 +198,7 @@ export default function EmployeesPage() {
                     marital_status: 'Single',
                     blood_group: 'O+',
                     date_of_birth: '1998-01-01',
-                    joining_date: new Date().toISOString().split('T')[0],
+                    joining_date: getLocalDateString(),
                     department: departments[0]?.id || '',
                     designation: designations[0]?.id || '',
                     employment_type: 'Full-Time',
@@ -156,16 +236,45 @@ export default function EmployeesPage() {
           <h1 className="heading-lg" style={{ fontSize: 28, marginBottom: 4 }}>Employees Directory</h1>
           <p className="body-md" style={{ color: '#767676' }}>Full workforce registry, department filters, and employee profiles.</p>
         </div>
-        <button onClick={() => setAddModalOpen(true)} style={{
-            padding: '10px 20px', background: '#000000', color: '#ffffff',
-            border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
-            display: 'inline-flex', alignItems: 'center', gap: 8, borderRadius: 0,
-        }}>
-          <UserPlus size={16}/> + Add Employee
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {canExportEmployees && canViewEmployees && (
+          <>
+            <button onClick={() => handleExportEmployees('csv')} disabled={exportBusy} style={{
+                padding: '10px 14px', background: '#ffffff', color: '#000000',
+                border: '1px solid #000000', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 0,
+            }}>
+              <Download size={14}/> Export CSV
+            </button>
+            <button onClick={() => handleExportEmployees('excel')} disabled={exportBusy} style={{
+                padding: '10px 14px', background: '#ffffff', color: '#000000',
+                border: '1px solid #000000', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 0,
+            }}>
+              <Download size={14}/> Export Excel
+            </button>
+          </>
+        )}
+        {canCreateEmployee && (
+          <button onClick={() => setAddModalOpen(true)} style={{
+              padding: '10px 20px', background: '#000000', color: '#ffffff',
+              border: 'none', fontSize: 13, fontWeight: 700, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', gap: 8, borderRadius: 0,
+          }}>
+            <UserPlus size={16}/> + Add Employee
+          </button>
+        )}
+        </div>
       </div>
 
+      {!canViewEmployees && (
+        <div style={{ background: '#ffffff', border: '1px solid #E6E6E6', padding: 24, fontSize: 13, color: '#555' }}>
+          Your role has onboarding access (`employee.create`) without workforce directory listing (`employee.view`). Use <strong>+ Add Employee</strong> above to onboard new staff.
+        </div>
+      )}
+
       {/* Header Controls Row */}
+      {canViewEmployees && (
       <div style={{
             background: '#ffffff', border: '1px solid #E6E6E6', padding: 20,
             display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16, justifyContent: 'space-between',
@@ -204,8 +313,10 @@ export default function EmployeesPage() {
           </select>
         </div>
       </div>
+      )}
 
       {/* Employee Table */}
+      {canViewEmployees && (
       <div style={{ background: '#ffffff', border: '1px solid #E6E6E6', padding: 24 }}>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
@@ -290,9 +401,10 @@ export default function EmployeesPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Add Employee Modal Dialog */}
-      {addModalOpen && (<div style={{
+      {canCreateEmployee && addModalOpen && (<div style={{
                 position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
                 background: 'rgba(0,0,0,0.6)', zIndex: 1100,
                 display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20,
@@ -521,22 +633,108 @@ export default function EmployeesPage() {
               <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#000000', marginBottom: 12, borderBottom: '1px solid #000', paddingBottom: 4 }}>
                 Status Classification
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                {renderStatusBadge(selectedEmp.employee_status || selectedEmp.status || (selectedEmp.is_active !== false ? 'Active' : 'Resigned'))}
-                <span style={{ fontSize: 13, color: '#767676' }}>
-                  {selectedEmp.is_active !== false ? 'Active Enterprise User' : 'Deactivated'}
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {renderStatusBadge(selectedEmp.employee_status || selectedEmp.status || (selectedEmp.is_active !== false ? 'Active' : 'Resigned'))}
+                  <span style={{ fontSize: 13, color: '#767676' }}>
+                    {selectedEmp.is_active !== false ? 'Active Enterprise User' : 'Deactivated'}
+                  </span>
+                </div>
+                {canDeleteEmployee && selectedEmp.is_active !== false && selectedEmp.id !== user?.employee_id && (
+                  isFullAdmin || (selectedEmp.authority_rank || 1) < authorityRank
+                ) && (
+                  !confirmDeactivate ? (
+                    <button type="button" onClick={() => setConfirmDeactivate(true)} style={{
+                      padding: '6px 12px', background: '#FCE8E6', color: '#C5221F',
+                      border: '1px solid #FAD2CF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                    }}>
+                      <UserX size={13}/> Deactivate Employee
+                    </button>
+                  ) : (
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button type="button" onClick={handleDeactivateEmployee} disabled={deactivating} style={{
+                        padding: '6px 10px', background: '#C5221F', color: '#fff',
+                        border: 'none', fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                      }}>
+                        {deactivating ? 'Deactivating...' : 'Confirm Resign'}
+                      </button>
+                      <button type="button" onClick={() => setConfirmDeactivate(false)} style={{
+                        padding: '6px 10px', background: '#F1F3F4', color: '#000',
+                        border: 'none', fontSize: 11, fontWeight: 600, cursor: 'pointer',
+                      }}>
+                        Cancel
+                      </button>
+                    </div>
+                  )
+                )}
               </div>
             </div>
 
             {/* Salary Section */}
             <div>
-              <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#000000', marginBottom: 12, borderBottom: '1px solid #000', paddingBottom: 4 }}>
-                Compensation
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, borderBottom: '1px solid #000', paddingBottom: 4 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#000000' }}>
+                  Compensation
+                </div>
+                {canEditSalary && !editingSalary && (
+                  (isFullAdmin || (
+                    selectedEmp.id !== user?.employee_id &&
+                    (selectedEmp.authority_rank || 1) < authorityRank
+                  )) ? (
+                    <button type="button" onClick={() => { setEditingSalary(true); setSalaryDraft(selectedEmp.basic_salary ? String(selectedEmp.basic_salary) : '50000'); setSalaryErr(null); setSalaryMsg(null); }} style={{
+                      background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+                      color: '#1A73E8', display: 'inline-flex', alignItems: 'center', gap: 4, padding: 0,
+                    }}>
+                      <Pencil size={12}/> Edit Salary
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 11, fontWeight: 600, color: '#767676' }}>
+                      {selectedEmp.id === user?.employee_id ? 'Self-Edit Restricted' : 'Protected (Higher Authority)'}
+                    </span>
+                  )
+                )}
               </div>
-              <div style={{ fontSize: 20, fontWeight: 700, color: '#000000' }}>
-                ₹{selectedEmp.basic_salary ? Number(selectedEmp.basic_salary).toLocaleString() : '60,000'} / month
-              </div>
+
+              {salaryMsg && (
+                <div style={{ padding: '8px 10px', background: '#E6F4EA', border: '1px solid #CEEAD6', color: '#137333', fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+                  {salaryMsg}
+                </div>
+              )}
+              {salaryErr && (
+                <div style={{ padding: '8px 10px', background: '#FCE8E6', border: '1px solid #FAD2CF', color: '#C5221F', fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+                  {salaryErr}
+                </div>
+              )}
+
+              {!editingSalary ? (
+                <div style={{ fontSize: 20, fontWeight: 700, color: '#000000' }}>
+                  ₹{selectedEmp.basic_salary ? Number(selectedEmp.basic_salary).toLocaleString() : '60,000'} / month
+                </div>
+              ) : (
+                <form onSubmit={handleSaveSalary} style={{ display: 'flex', flexDirection: 'column', gap: 10, background: '#F7F6F3', padding: 14, border: '1px solid #E6E6E6' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                      New Basic Salary (₹/mo) *
+                    </label>
+                    <input type="number" min="1" step="0.01" required value={salaryDraft} onChange={(e) => setSalaryDraft(e.target.value)} style={{ width: '100%', padding: '8px 10px', border: '1px solid #CCC', background: '#fff', fontSize: 13, outline: 'none' }}/>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', marginBottom: 4 }}>
+                      Revision Reason
+                    </label>
+                    <input type="text" value={salaryRemarks} onChange={(e) => setSalaryRemarks(e.target.value)} placeholder="e.g. Annual increment, promotion" style={{ width: '100%', padding: '8px 10px', border: '1px solid #CCC', background: '#fff', fontSize: 13, outline: 'none' }}/>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
+                    <button type="button" onClick={() => setEditingSalary(false)} style={{ padding: '6px 12px', background: '#E6E6E6', color: '#000', border: 'none', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={salaryBusy} style={{ padding: '6px 14px', background: '#000', color: '#fff', border: 'none', fontSize: 12, fontWeight: 700, cursor: salaryBusy ? 'not-allowed' : 'pointer' }}>
+                      {salaryBusy ? 'Saving...' : 'Save Salary'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>)}

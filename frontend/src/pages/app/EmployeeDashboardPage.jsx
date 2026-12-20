@@ -1,10 +1,21 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { api } from '../../services/api';
+import { api, getLocalDateString, formatTimeDisplay } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { LogIn, LogOut, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react';
+
+function LiveClock() {
+    const [now, setNow] = useState(() => new Date().toLocaleTimeString());
+    useEffect(() => {
+        const timer = setInterval(() => {
+            setNow(new Date().toLocaleTimeString());
+        }, 1000);
+        return () => clearInterval(timer);
+    }, []);
+    return now;
+}
+
 export default function EmployeeDashboardPage() {
     const { user } = useAuth();
-    const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString());
     // Section 1 State
     const [leaveBalance, setLeaveBalance] = useState(0);
     const [lastPayslip, setLastPayslip] = useState(null);
@@ -20,46 +31,44 @@ export default function EmployeeDashboardPage() {
     const [leaveTypes, setLeaveTypes] = useState([]);
     const [leaveForm, setLeaveForm] = useState({
         leave_type: 1,
-        start_date: new Date().toISOString().split('T')[0],
-        end_date: new Date().toISOString().split('T')[0],
+        start_date: getLocalDateString(),
+        end_date: getLocalDateString(),
         reason: '',
     });
     const [submitting, setSubmitting] = useState(false);
     const [successMsg, setSuccessMsg] = useState(null);
     const [errorMsg, setErrorMsg] = useState(null);
-    // Live timer update
-    useEffect(() => {
-        const timer = setInterval(() => {
-            setCurrentTime(new Date().toLocaleTimeString());
-        }, 1000);
-        return () => clearInterval(timer);
-    }, []);
+    // Initial load handled below
     const loadEmployeeData = useCallback(async () => {
         try {
-            const empId = user?.employee_id || user?.employee_id_number || user?.id;
+            const empId = user?.employee_id;
+            const empCode = user?.employee_code;
             if (!empId) return;
+            const todayStr = getLocalDateString();
             const [historyData, attData, balances, payslips, leaves, types] = await Promise.all([
                 api.getEmployeeAttendanceHistory(empId).catch(() => []),
-                api.getDailyAttendance().catch(() => []),
+                api.getDailyAttendance(todayStr).catch(() => []),
                 api.getLeaveBalances().catch(() => []),
                 api.getPayslips().catch(() => []),
                 api.getLeaveRequests().catch(() => []),
                 api.getLeaveTypes().catch(() => []),
             ]);
             // Check today's record for logged-in employee
-            const attList = (historyData && historyData.length > 0) ? historyData : attData;
-            if (attList && attList.length > 0) {
-                const todayRec = attList.find((r) => r.employee === user?.employee_id || r.employee_id === user?.employee_id || r.employee === user?.id || r.employee_id === user?.id);
-                if (todayRec) {
-                    if (todayRec.check_in) {
-                        setClockedIn(true);
-                        setCheckInTime(todayRec.check_in);
-                    }
-                    if (todayRec.check_out) {
-                        setClockedOut(true);
-                        setCheckOutTime(todayRec.check_out);
-                    }
-                }
+            const todayFromHistory = (Array.isArray(historyData) ? historyData : []).find((r) => r.date === todayStr);
+            const todayFromDaily = (Array.isArray(attData) ? attData : []).find(
+                (r) => (r.date === todayStr || !r.date) && (r.employee === empId || r.employee_id === empId || (empCode && r.employee_id === empCode))
+            );
+            const todayRec = todayFromHistory || todayFromDaily;
+            if (todayRec) {
+                setClockedIn(!!todayRec.check_in);
+                setCheckInTime(todayRec.check_in ? formatTimeDisplay(todayRec.check_in) : null);
+                setClockedOut(!!todayRec.check_out);
+                setCheckOutTime(todayRec.check_out ? formatTimeDisplay(todayRec.check_out) : null);
+            } else {
+                setClockedIn(false);
+                setClockedOut(false);
+                setCheckInTime(null);
+                setCheckOutTime(null);
             }
             // Calculate total available leave days
             const balList = Array.isArray(balances) ? balances : balances?.results || [];
@@ -88,13 +97,13 @@ export default function EmployeeDashboardPage() {
         catch {
             // Silent fallback
         }
-    }, [user?.employee_id_number, user?.id]);
+    }, [user?.employee_id, user?.employee_code]);
     useEffect(() => {
         loadEmployeeData();
     }, [loadEmployeeData]);
     const handleCheckIn = async () => {
         try {
-            const employeeId = user?.employee_id || user?.employee_id_number || user?.id;
+            const employeeId = user?.employee_id || null;
             const result = await api.checkIn(employeeId);
             if (result) {
                 setClockedIn(true);
@@ -108,7 +117,7 @@ export default function EmployeeDashboardPage() {
     };
     const handleCheckOut = async () => {
         try {
-            const employeeId = user?.employee_id || user?.employee_id_number || user?.id;
+            const employeeId = user?.employee_id || null;
             const result = await api.checkOut(employeeId);
             if (result) {
                 setClockedOut(true);
@@ -122,21 +131,30 @@ export default function EmployeeDashboardPage() {
     };
     const handleLeaveSubmit = async (e) => {
         e.preventDefault();
+        if (!leaveForm.reason.trim()) {
+            setErrorMsg('Please enter a reason for your leave request.');
+            return;
+        }
+        const selectedTypeId = Number(leaveForm.leave_type) || leaveTypes[0]?.id;
+        if (!selectedTypeId) {
+            setErrorMsg('No active leave types configured for your workspace.');
+            return;
+        }
         setSubmitting(true);
         setSuccessMsg(null);
         setErrorMsg(null);
         try {
             await api.applyLeave({
-                leave_type: Number(leaveForm.leave_type),
+                leave_type: selectedTypeId,
                 start_date: leaveForm.start_date,
                 end_date: leaveForm.end_date,
-                reason: leaveForm.reason,
+                reason: leaveForm.reason.trim(),
             });
             setSuccessMsg('Leave application submitted successfully for review.');
             setLeaveForm({
                 leave_type: leaveTypes[0]?.id || 1,
-                start_date: new Date().toISOString().split('T')[0],
-                end_date: new Date().toISOString().split('T')[0],
+                start_date: getLocalDateString(),
+                end_date: getLocalDateString(),
                 reason: '',
             });
             await loadEmployeeData();
@@ -227,7 +245,7 @@ export default function EmployeeDashboardPage() {
               Live System Time & Attendance Clock
             </div>
             <div style={{ fontSize: 32, fontWeight: 700, fontFamily: 'monospace', letterSpacing: '-0.02em', marginBottom: 6 }}>
-              {currentTime}
+              <LiveClock />
             </div>
             <div style={{ fontSize: 13, color: '#cccccc', display: 'flex', alignItems: 'center', gap: 8 }}>
               {clockedIn && !clockedOut && (<>
@@ -305,7 +323,7 @@ export default function EmployeeDashboardPage() {
                 </label>
                 <select value={leaveForm.leave_type} onChange={(e) => setLeaveForm({ ...leaveForm, leave_type: Number(e.target.value) })} style={{ width: '100%', padding: '10px 14px', background: '#F7F6F3', border: '1px solid #E6E6E6', fontSize: 14, outline: 'none' }}>
                   {leaveTypes.length > 0 ? (leaveTypes.map((t) => (<option key={t.id} value={t.id}>
-                        {t.name || t.leave_type_name || `Leave Type #${t.id}`}
+                        {t.leave_name || t.name || t.leave_type_name || `Leave Type #${t.id}`}
                       </option>))) : (<>
                       <option value={1}>Casual Leave</option>
                       <option value={2}>Sick Leave</option>

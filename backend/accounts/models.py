@@ -237,6 +237,11 @@ class User(AbstractBaseUser, PermissionsMixin):
                 raise ValidationError(
                     {"role": "Role is required."}
                 )
+
+            if self.company_id and self.role_id and self.role.company_id != self.company_id:
+                raise ValidationError(
+                    {"role": "Assigned role must belong to the user's company."}
+                )
             
     def has_perm_code(self, permission_code):
         """
@@ -250,6 +255,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         """
 
         if not self.is_active:
+            return False
+
+        if self.role is not None and self.company_id and self.role.company_id != self.company_id:
             return False
 
         if self.is_superuser or self.is_staff or (

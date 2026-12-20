@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { FadeIn } from './animations';
 import { 
     Users, Clock, CalendarDays, Wallet, Package, CreditCard, BarChart3, Bot, ArrowRight,
-    CheckCircle2, Search, Download, Terminal, Sparkles, UserCheck, Shield, FileText
+    CheckCircle2, Search, Download, Terminal, Sparkles, UserCheck, FileText
 } from 'lucide-react';
 
 const modules = [

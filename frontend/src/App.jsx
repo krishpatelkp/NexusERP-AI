@@ -38,7 +38,7 @@ export default function App() {
                   <DashboardSwitcher />
                 </AppLayout>
               </ProtectedRoute>}/>
-          <Route path="/employees" element={<ProtectedRoute requireAdmin>
+          <Route path="/employees" element={<ProtectedRoute requireAdmin requiredAnyPermission={['employee.view', 'employee.create']}>
                 <AppLayout>
                   <EmployeesPage />
                 </AppLayout>
@@ -63,12 +63,12 @@ export default function App() {
                   <InventoryPage />
                 </AppLayout>
               </ProtectedRoute>}/>
-          <Route path="/payments" element={<ProtectedRoute>
+          <Route path="/payments" element={<ProtectedRoute requireAdmin requiredAnyPermission={['payroll.view', 'payroll.approve']}>
                 <AppLayout>
                   <PaymentsPage />
                 </AppLayout>
               </ProtectedRoute>}/>
-          <Route path="/reports" element={<ProtectedRoute requireAdmin>
+          <Route path="/reports" element={<ProtectedRoute requireAdmin requiredPermission="reports.view">
                 <AppLayout>
                   <ReportsPage />
                 </AppLayout>
@@ -78,7 +78,7 @@ export default function App() {
                   <SettingsPage />
                 </AppLayout>
               </ProtectedRoute>}/>
-          <Route path="/ai" element={<ProtectedRoute>
+          <Route path="/ai" element={<ProtectedRoute requiredPermission="ai.chat">
                 <AICopilotPage />
               </ProtectedRoute>}/>
 

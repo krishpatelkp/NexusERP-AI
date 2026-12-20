@@ -338,6 +338,12 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
     reporting_manager_name = serializers.SerializerMethodField()
 
+    authority_rank = serializers.SerializerMethodField()
+
+    def get_authority_rank(self, obj):
+        from core.utils import get_employee_authority_rank
+        return get_employee_authority_rank(obj)
+
     full_name = serializers.CharField(
         read_only=True,
     )
@@ -386,6 +392,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
 
             # Salary
             "basic_salary",
+            "authority_rank",
 
             # Status
             "employee_status",
@@ -408,6 +415,7 @@ class EmployeeSerializer(serializers.ModelSerializer):
             "department_name",
             "designation_name",
             "reporting_manager_name",
+            "authority_rank",
             "created_at",
             "updated_at",
         )
@@ -1625,6 +1633,9 @@ class EmployeeDocumentSerializer(
                     )
                 }
             )
+
+        if self.instance is None and "is_active" not in self.initial_data:
+            attrs["is_active"] = True
 
         return attrs
     

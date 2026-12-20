@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from rest_framework import status, permissions
 from django.http import HttpResponse
 
+from accounts.permissions import HasEmployeeImportPermission
 from core.utils import get_user_company
 from .serializers import (
     ImportPreviewRequestSerializer,
@@ -38,7 +39,7 @@ class ImportPreviewAPIView(APIView):
     """
     Phase 1: Upload file, read, validate, and return preview.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, HasEmployeeImportPermission]
     
     from rest_framework.parsers import MultiPartParser, FormParser
     parser_classes = (MultiPartParser, FormParser)
@@ -66,7 +67,7 @@ class ImportConfirmAPIView(APIView):
     """
     Phase 2: Confirm import based on log ID.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, HasEmployeeImportPermission]
 
     def post(self, request, *args, **kwargs):
         serializer = ImportConfirmRequestSerializer(data=request.data)
@@ -93,7 +94,7 @@ class ImportCancelAPIView(APIView):
     """
     Cancel an import in PREVIEW state.
     """
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, HasEmployeeImportPermission]
 
     def post(self, request, log_id, *args, **kwargs):
         company = get_user_company(request.user)
@@ -143,9 +144,33 @@ class ImportHistoryAPIView(APIView):
 
 class ExportAPIView(APIView):
     """
-    Generate and download export.
+    Generate and download company-isolated exports.
+    Enforces employee.export / reports.export + module read permission.
     """
     permission_classes = [permissions.IsAuthenticated]
+
+    def _has_export_access(self, user, module):
+        from .constants import ExportModule
+        if not user or not user.is_authenticated:
+            return False
+        if module == ExportModule.EMPLOYEES:
+            return user.has_perm_code("employee.export") or user.has_perm_code("reports.export")
+        if not user.has_perm_code("reports.export"):
+            return False
+        module_view_perms = {
+            ExportModule.ATTENDANCE: ("attendance.view",),
+            ExportModule.LEAVE: ("leave.view",),
+            ExportModule.PAYROLL: ("payroll.view",),
+            ExportModule.PAYMENTS: ("payroll.view",),
+            ExportModule.INVENTORY: ("inventory.view",),
+        }
+        required_views = module_view_perms.get(module, ("reports.view",))
+        return any(user.has_perm_code(code) for code in required_views)
+
+    def perform_content_negotiation(self, request, force=False):
+        """Bypass DRF's ?format= override so ?format=csv/xlsx reaches ExportRequestSerializer."""
+        renderers = self.get_renderers()
+        return (renderers[0], renderers[0].media_type)
 
     def get(self, request, *args, **kwargs):
         serializer = ExportRequestSerializer(data=request.query_params)
@@ -154,7 +179,18 @@ class ExportAPIView(APIView):
 
         module = serializer.validated_data["module"]
         export_format = serializer.validated_data["format"]
+        if not self._has_export_access(request.user, module):
+            return Response(
+                {"error": f"You do not have permission to export {module} data."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         company = get_user_company(request.user)
+        if not company:
+            return Response(
+                {"error": "Active company workspace is required for export."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # 1. Get data
         data = self._get_export_data(module, request, company)
@@ -236,7 +272,55 @@ class ExportAPIView(APIView):
                     "condition": a.condition,
                 } for a in qs
             ]
-            
+
+        elif module == ExportModule.LEAVE:
+            from leave_management.models import LeaveRequest
+            qs = LeaveRequest.objects.filter(company=company).select_related("employee", "leave_type").order_by("-created_at")
+            return [
+                {
+                    "employee_id": lr.employee.employee_id,
+                    "employee_name": lr.employee.full_name,
+                    "leave_type": lr.leave_type.leave_name if lr.leave_type else lr.leave_type_snapshot,
+                    "start_date": str(lr.start_date),
+                    "end_date": str(lr.end_date),
+                    "days": str(lr.total_days),
+                    "approval_status": lr.approval_status,
+                    "leave_status": lr.leave_status,
+                } for lr in qs
+            ]
+
+        elif module == ExportModule.PAYROLL:
+            from payroll.models import Payslip
+            qs = Payslip.objects.filter(company=company).select_related("employee", "payroll_run__cycle").order_by("-created_at")
+            return [
+                {
+                    "employee_id": ps.employee.employee_id,
+                    "employee_name": ps.employee.full_name,
+                    "period": ps.payroll_run.cycle.period_label if ps.payroll_run and ps.payroll_run.cycle else "",
+                    "basic_salary": str(ps.basic_salary),
+                    "gross_salary": str(ps.gross_salary),
+                    "deductions": str(ps.total_deductions),
+                    "net_salary": str(ps.net_salary),
+                    "lop_days": str(ps.loss_of_pay_days),
+                    "status": ps.status,
+                } for ps in qs
+            ]
+
+        elif module == ExportModule.PAYMENTS:
+            from payments.models import Payment
+            qs = Payment.objects.filter(company=company).select_related("employee").order_by("-created_at")
+            return [
+                {
+                    "payment_number": p.payment_number,
+                    "employee_id": p.employee.employee_id if p.employee else "",
+                    "employee_name": p.employee.full_name if p.employee else "",
+                    "method": p.payment_method,
+                    "amount": str(p.amount),
+                    "payment_date": str(p.payment_date) if p.payment_date else "",
+                    "status": p.status,
+                } for p in qs
+            ]
+
         return []
 
     def _get_export_columns(self, module):
@@ -247,4 +331,10 @@ class ExportAPIView(APIView):
             return ["employee_id", "name", "date", "status", "check_in", "check_out"]
         if module == ExportModule.INVENTORY:
             return ["asset_tag", "name", "category", "status", "condition"]
+        if module == ExportModule.LEAVE:
+            return ["employee_id", "employee_name", "leave_type", "start_date", "end_date", "days", "approval_status", "leave_status"]
+        if module == ExportModule.PAYROLL:
+            return ["employee_id", "employee_name", "period", "basic_salary", "gross_salary", "deductions", "net_salary", "lop_days", "status"]
+        if module == ExportModule.PAYMENTS:
+            return ["payment_number", "employee_id", "employee_name", "method", "amount", "payment_date", "status"]
         return []

@@ -55,6 +55,7 @@ from .services import (
 
 from attendance.reports import AttendanceReportService as DetailedAttendanceReportService
 
+from accounts.permissions import HasReportsViewPermission
 from core.utils import get_user_company
 
 # ==========================================================
@@ -63,7 +64,7 @@ from core.utils import get_user_company
 
 class BaseReportAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasReportsViewPermission]
 
     service_class = None
 
@@ -485,6 +486,7 @@ class EmployeeAttendanceHistoryAPIView(
     BaseReportAPIView,
 ):
 
+    permission_classes = [IsAuthenticated]
     service_class = DetailedAttendanceReportService
 
     def get(
@@ -492,6 +494,13 @@ class EmployeeAttendanceHistoryAPIView(
         request,
         employee_id,
     ):
+        own_emp = getattr(request.user, "employee_profile", None)
+        if not request.user.has_perm_code("reports.view") and not request.user.has_perm_code("attendance.view"):
+            if not own_emp or own_emp.id != int(employee_id):
+                return Response(
+                    {"detail": "You do not have permission to view another employee's attendance history."},
+                    status=403,
+                )
 
         date_from = self.get_date(
             "date_from",

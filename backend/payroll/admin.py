@@ -9,6 +9,7 @@ from .models import (
     PayrollRun,
     PayrollItem,
     Payslip,
+    PayrollAdjustment,
 )
 
 
@@ -370,3 +371,19 @@ class PayslipAdmin(admin.ModelAdmin):
     )
 
     date_hierarchy = "created_at"
+
+
+@admin.register(PayrollAdjustment)
+class PayrollAdjustmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "employee",
+        "payroll_run",
+        "adjustment_type",
+        "title",
+        "amount",
+        "created_by",
+        "created_at",
+    )
+    list_filter = ("company", "adjustment_type")
+    search_fields = ("employee__employee_id", "title", "reason")
+    readonly_fields = ("created_at",)

@@ -7,7 +7,7 @@ from rest_framework import serializers
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 
-from .models import User, Role
+from .models import User, Role, Permission, RolePermission
 from company.models import Company
 
 
@@ -231,6 +231,32 @@ class UserProfileSerializer(serializers.ModelSerializer):
         default=None,
     )
 
+    permissions = serializers.SerializerMethodField()
+
+    authority_rank = serializers.SerializerMethodField()
+
+    def get_authority_rank(self, obj):
+        from core.utils import get_user_authority_rank
+        return get_user_authority_rank(obj)
+
+    def get_permissions(self, obj):
+        if not obj or not obj.is_active:
+            return []
+        if obj.role is not None and obj.company_id and obj.role.company_id != obj.company_id:
+            return []
+        role_code = (getattr(getattr(obj, "role", None), "role_code", "") or "").upper()
+        role_name = (getattr(getattr(obj, "role", None), "role_name", "") or "").upper()
+        if obj.is_superuser or obj.is_staff or role_code in {"ADMIN", "OWNER"} or "ADMIN" in role_name or "OWNER" in role_name:
+            return ["*"]
+        if not obj.role or not obj.role.is_active:
+            return []
+        return list(
+            obj.role.role_permissions.filter(
+                is_active=True,
+                permission__is_active=True,
+            ).values_list("permission__permission_code", flat=True)
+        )
+
     class Meta:
         model = User
         fields = (
@@ -245,6 +271,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "role_code",
             "employee_id",
             "employee_code",
+            "permissions",
+            "authority_rank",
             "is_verified",
             "is_active",
             "is_superuser",
@@ -396,4 +424,145 @@ class ResetPasswordSerializer(serializers.Serializer):
                 {"new_password": list(e.messages)}
             )
 
+        return attrs
+
+
+class PermissionSerializer(serializers.ModelSerializer):
+    """Serializer for the Permission catalog."""
+
+    class Meta:
+        model = Permission
+        fields = ("id", "permission_name", "permission_code", "description")
+        read_only_fields = fields
+
+
+class RoleSerializer(serializers.ModelSerializer):
+    """Read/write serializer for company roles and custom role permissions."""
+
+    permission_codes = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        write_only=True,
+    )
+    permissions = serializers.SerializerMethodField(read_only=True)
+
+    def get_permissions(self, obj):
+        return list(
+            obj.role_permissions.filter(
+                is_active=True,
+                permission__is_active=True,
+            ).values_list("permission__permission_code", flat=True)
+        )
+
+    class Meta:
+        model = Role
+        fields = (
+            "id",
+            "company",
+            "role_name",
+            "role_code",
+            "description",
+            "is_active",
+            "permissions",
+            "permission_codes",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "company", "permissions", "created_at", "updated_at")
+
+    def validate_role_code(self, value):
+        code = value.strip().upper()
+        if not code:
+            raise serializers.ValidationError("Role code cannot be empty.")
+        return code
+
+    def validate_role_name(self, value):
+        name = value.strip()
+        if not name:
+            raise serializers.ValidationError("Role name cannot be empty.")
+        return name
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        company = getattr(request.user, "company", None) if request else None
+        role_name = attrs.get("role_name", getattr(self.instance, "role_name", None))
+        role_code = attrs.get("role_code", getattr(self.instance, "role_code", None))
+
+        if company:
+            qs_name = Role.objects.filter(company=company, role_name__iexact=role_name)
+            qs_code = Role.objects.filter(company=company, role_code__iexact=role_code)
+            if self.instance:
+                qs_name = qs_name.exclude(pk=self.instance.pk)
+                qs_code = qs_code.exclude(pk=self.instance.pk)
+            if qs_name.exists():
+                raise serializers.ValidationError({"role_name": "A role with this name already exists in your company."})
+            if qs_code.exists():
+                raise serializers.ValidationError({"role_code": "A role with this code already exists in your company."})
+        return attrs
+
+    def _sync_permissions(self, role, perm_codes):
+        if perm_codes is None:
+            return
+        normalized = {c.strip().lower() for c in perm_codes if c and c.strip()}
+        RolePermission.objects.filter(role=role).update(is_active=False)
+        for perm in Permission.objects.filter(permission_code__in=normalized, is_active=True):
+            RolePermission.objects.update_or_create(
+                role=role,
+                permission=perm,
+                defaults={"is_active": True},
+            )
+
+    def create(self, validated_data):
+        perm_codes = validated_data.pop("permission_codes", [])
+        role = super().create(validated_data)
+        self._sync_permissions(role, perm_codes)
+        return role
+
+    def update(self, instance, validated_data):
+        perm_codes = validated_data.pop("permission_codes", None)
+        role = super().update(instance, validated_data)
+        self._sync_permissions(role, perm_codes)
+        return role
+
+
+class WorkspaceUserCreateSerializer(serializers.Serializer):
+    """Creates a company user assigned to a company Role and optional Employee profile."""
+
+    email = serializers.EmailField(required=True)
+    username = serializers.CharField(required=True, max_length=100)
+    password = serializers.CharField(required=True, write_only=True)
+    phone_number = serializers.CharField(required=False, allow_blank=True, default="")
+    role = serializers.PrimaryKeyRelatedField(queryset=Role.objects.filter(is_active=True), required=True)
+    employee_id = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate_email(self, value):
+        norm = value.strip().lower()
+        if User.objects.filter(email=norm).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return norm
+
+    def validate_username(self, value):
+        norm = value.strip()
+        if User.objects.filter(username=norm).exists():
+            raise serializers.ValidationError("This username is already taken.")
+        return norm
+
+    def validate_password(self, value):
+        validate_password(value)
+        return value
+
+    def validate(self, attrs):
+        company = self.context.get("company")
+        role = attrs["role"]
+        if not company or role.company_id != company.id:
+            raise serializers.ValidationError({"role": "Selected role does not belong to your company."})
+        emp_id = attrs.get("employee_id")
+        if emp_id is not None:
+            from employees.models import Employee
+            emp = Employee.objects.filter(pk=emp_id, company=company, is_active=True).first()
+            if not emp:
+                raise serializers.ValidationError({"employee_id": "Employee not found in your company."})
+            if emp.user_account_id is not None:
+                raise serializers.ValidationError({"employee_id": "This employee already has a linked user account."})
+            attrs["_employee"] = emp
         return attrs

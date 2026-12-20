@@ -139,8 +139,10 @@ class OllamaClient:
             )
 
         try:
+            import re
             data = response.json()
-            return data["message"]["content"]
+            content = data["message"]["content"]
+            return re.sub(r"<think>[\s\S]*?</think>", "", content).strip()
 
         except (KeyError, json.JSONDecodeError) as exc:
             raise LLMResponseException(

@@ -31,6 +31,7 @@ class HeadcountTrendTool(BaseTool):
     """
 
     name = "headcount_trend"
+    required_permissions = ("employee.view",)
 
     description = (
         "Returns monthly headcount joinings trend for a year. "
@@ -101,6 +102,7 @@ class PayrollTrendTool(BaseTool):
     """
 
     name = "payroll_trend"
+    required_permissions = ("payroll.view",)
 
     description = (
         "Returns month-by-month payroll cost trend (total gross, total net, employee count) for a year. "
@@ -175,6 +177,7 @@ class MaintenanceCostTrendTool(BaseTool):
     """
 
     name = "maintenance_cost_trend"
+    required_permissions = ("inventory.view",)
 
     description = (
         "Returns monthly completed asset maintenance repair costs and count trend for a year. "

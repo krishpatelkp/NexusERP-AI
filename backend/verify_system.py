@@ -7,10 +7,19 @@ django.setup()
 from django.test import Client
 from accounts.models import User, Role
 from company.models import Company
-from employees.models import Employee, Department, Designation
+from employees.models import Employee, Department, Designation, EmployeeShiftAssignment, Shift
 from leave_management.models import LeaveType, LeaveBalance
 from attendance.models import Attendance
-from payroll.models import PayrollCycle, Payslip
+from payroll.models import (
+    EmployeeSalary,
+    PayrollCycle,
+    PayrollItem,
+    PayrollRun,
+    Payslip,
+    SalaryComponent,
+    SalaryStructure,
+    SalaryStructureComponent,
+)
 from inventory.models import Asset
 from payments.models import Payment
 
@@ -25,8 +34,19 @@ def run_system_verification():
     test_email = "founder@apexdynamics.io"
     for comp in Company.objects.filter(company_name=test_comp_name):
         Attendance.objects.filter(employee__company=comp).delete()
+        EmployeeShiftAssignment.objects.filter(employee__company=comp).delete()
+        Payment.objects.filter(company=comp).delete()
+        Payslip.objects.filter(company=comp).delete()
+        PayrollItem.objects.filter(company=comp).delete()
+        PayrollRun.objects.filter(company=comp).delete()
+        PayrollCycle.objects.filter(company=comp).delete()
+        EmployeeSalary.objects.filter(company=comp).delete()
+        SalaryStructureComponent.objects.filter(structure__company=comp).delete()
+        SalaryStructure.objects.filter(company=comp).delete()
+        SalaryComponent.objects.filter(company=comp).delete()
         LeaveBalance.objects.filter(employee__company=comp).delete()
         Employee.objects.filter(company=comp).delete()
+        Shift.objects.filter(company=comp).delete()
         User.objects.filter(company=comp).delete()
         Role.objects.filter(company=comp).delete()
         Department.objects.filter(company=comp).delete()

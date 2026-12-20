@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { Bot, Send, ArrowLeft, Plus, MessageSquare, Terminal, Sparkles } from 'lucide-react';
 export default function AICopilotPage() {
-    const { isAdmin } = useAuth();
+    const { user, isAdmin, hasPerm } = useAuth();
     // State
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState('');
@@ -31,24 +31,26 @@ export default function AICopilotPage() {
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, [messages, loading]);
-    // Suggested prompts
-    const adminPrompts = [
-        'How many employees are active?',
-        "What is today's attendance?",
-        'Show pending leave requests',
-        'What is our payroll cost this year?',
-        'How many assets are assigned?',
-    ];
+    // Suggested prompts tailored by RBAC permissions
+    const scopedCompanyPrompts = [
+        hasPerm('employee.view') && 'How many employees are active?',
+        hasPerm('attendance.view') && "What is today's attendance?",
+        hasPerm('leave.view') && 'Show pending leave requests',
+        hasPerm('payroll.view') && 'What is our payroll cost this year?',
+        hasPerm('inventory.view') && 'How many assets are assigned?',
+    ].filter(Boolean);
     const employeePrompts = [
         'What is my leave balance?',
         'Show my last payslip',
         'What assets do I have?',
         'How many days have I been absent this month?',
     ];
-    const suggestedPrompts = isAdmin ? adminPrompts : employeePrompts;
+    const suggestedPrompts = isAdmin && scopedCompanyPrompts.length > 0 ? scopedCompanyPrompts : employeePrompts;
+    const canUseAI = hasPerm('ai.chat');
+    const roleLabel = user?.role_name || (isAdmin ? 'Admin' : 'Employee');
     const handleSend = async (promptText) => {
         const text = promptText || input;
-        if (!text.trim() || loading)
+        if (!text.trim() || loading || !canUseAI)
             return;
         const userMsg = {
             id: Date.now().toString(),
@@ -196,7 +198,7 @@ export default function AICopilotPage() {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10, textAlign: 'left' }}>
                 <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', color: '#666666', letterSpacing: '0.05em', marginBottom: 4 }}>
-                  Suggested Questions ({isAdmin ? 'Admin' : 'Employee'})
+                  Suggested Questions ({roleLabel})
                 </div>
                 {suggestedPrompts.map((prompt) => (<button key={prompt} onClick={() => handleSend(prompt)} style={{
                     padding: '12px 18px', background: '#111111', border: '1px solid rgba(255,255,255,0.1)',
@@ -259,7 +261,7 @@ export default function AICopilotPage() {
         {/* Input Bar at Bottom */}
         <div style={{ padding: 24, borderTop: '1px solid rgba(255,255,255,0.1)', background: '#0a0a0a' }}>
           <form onSubmit={(e) => { e.preventDefault(); handleSend(); }} style={{ display: 'flex', gap: 12, maxWidth: 900, margin: '0 auto' }}>
-            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={isAdmin ? 'Ask Admin query (e.g. "What is today\'s attendance?")' : 'Ask Employee query (e.g. "What is my leave balance?")'} style={{
+            <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={isAdmin ? `Ask ${roleLabel} query (e.g. "${suggestedPrompts[0]}")` : 'Ask Employee query (e.g. "What is my leave balance?")'} style={{
             flex: 1, padding: '14px 20px', background: '#111111', border: '1px solid rgba(255,255,255,0.2)',
             color: '#ffffff', fontSize: 14, outline: 'none', fontFamily: 'var(--font-body)',
         }}/>

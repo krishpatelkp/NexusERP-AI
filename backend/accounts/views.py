@@ -6,9 +6,13 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 
+from django.conf import settings
 from django.contrib.auth import authenticate
+from django.core.signing import TimestampSigner
+from django.shortcuts import get_object_or_404
 
-from .models import User
+from .models import User, Role, Permission
+from .permissions import HasSettingsPermissionsPermission
 from .serializers import (
     RegisterSerializer,
     LoginSerializer,
@@ -17,7 +21,11 @@ from .serializers import (
     ChangePasswordSerializer,
     ForgotPasswordSerializer,
     ResetPasswordSerializer,
+    PermissionSerializer,
+    RoleSerializer,
+    WorkspaceUserCreateSerializer,
 )
+from core.utils import get_user_company
 
 
 # ─────────────────────────────────────────
@@ -287,10 +295,8 @@ class ChangePasswordView(APIView):
 class ForgotPasswordView(APIView):
     """
     POST /api/auth/forgot-password/
-    Accepts an email address.
-    In production this would send a reset email.
-    For now we return the token directly so you can test it.
-    No authentication required.
+    Accepts an email address and generates a scoped, single-use reset token.
+    Never exposes a live JWT access token.
     """
 
     permission_classes = [AllowAny]
@@ -305,24 +311,16 @@ class ForgotPasswordView(APIView):
 
             try:
                 user = User.objects.get(email=email)
-                refresh = RefreshToken.for_user(user)
-                reset_token = str(refresh.access_token)
+                signer = TimestampSigner(salt="password-reset")
+                reset_token = signer.sign(f"{user.pk}:{user.password[-12:]}")
 
-                # TODO: Send email with reset_token in production
-                # For now return it directly for testing
+                payload = {"message": "If this email exists, a reset link has been sent."}
+                if settings.DEBUG:
+                    payload["reset_token"] = reset_token
 
-                return Response(
-                    {
-                        "message": "Password reset token generated.",
-                        "reset_token": reset_token,
-                    },
-                    status=status.HTTP_200_OK,
-                )
+                return Response(payload, status=status.HTTP_200_OK)
 
             except User.DoesNotExist:
-                # Always return 200 even if email not found
-                # This prevents attackers from knowing which
-                # emails are registered in your system
                 return Response(
                     {"message": "If this email exists, a reset link has been sent."},
                     status=status.HTTP_200_OK,
@@ -341,9 +339,8 @@ class ForgotPasswordView(APIView):
 class ResetPasswordView(APIView):
     """
     POST /api/auth/reset-password/
-    Accepts reset token and new password.
-    Verifies the token and updates the password.
-    No authentication required.
+    Accepts scoped reset token and new password.
+    Verifies the token signature, 15-minute expiry, and single-use password hash binding.
     """
 
     permission_classes = [AllowAny]
@@ -357,11 +354,13 @@ class ResetPasswordView(APIView):
             token_string = serializer.validated_data["token"]
 
             try:
-                from rest_framework_simplejwt.tokens import AccessToken
+                signer = TimestampSigner(salt="password-reset")
+                raw_value = signer.unsign(token_string, max_age=900)
+                user_id_str, pwd_sig = raw_value.split(":", 1)
+                user = User.objects.get(id=int(user_id_str))
 
-                token = AccessToken(token_string)
-                user_id = token["user_id"]
-                user = User.objects.get(id=user_id)
+                if user.password[-12:] != pwd_sig:
+                    raise ValueError("Reset token already used.")
 
                 user.set_password(
                     serializer.validated_data["new_password"]
@@ -383,3 +382,103 @@ class ResetPasswordView(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+# ─────────────────────────────────────────
+# ROLES, PERMISSIONS & WORKSPACE USERS
+# ─────────────────────────────────────────
+
+class PermissionListView(APIView):
+    """GET /api/auth/permissions/ — List all available system permission codes."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .bootstrap import ensure_permissions_seeded
+        ensure_permissions_seeded()
+        perms = Permission.objects.filter(is_active=True).order_by("permission_code")
+        return Response(PermissionSerializer(perms, many=True).data, status=status.HTTP_200_OK)
+
+
+class RoleListCreateView(APIView):
+    """GET/POST /api/auth/roles/ — List or create company roles (including custom roles)."""
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            return [IsAuthenticated(), HasSettingsPermissionsPermission()]
+        return [IsAuthenticated()]
+
+    def get(self, request):
+        company = get_user_company(request.user)
+        roles = Role.objects.filter(company=company, is_active=True).order_by("role_name")
+        return Response(RoleSerializer(roles, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        company = get_user_company(request.user)
+        serializer = RoleSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        role = serializer.save(company=company)
+        return Response(RoleSerializer(role).data, status=status.HTTP_201_CREATED)
+
+
+class RoleDetailView(APIView):
+    """GET/PATCH/DELETE /api/auth/roles/<pk>/ — Inspect, update, or deactivate a company role."""
+
+    def get_permissions(self):
+        if self.request.method in ("PUT", "PATCH", "DELETE"):
+            return [IsAuthenticated(), HasSettingsPermissionsPermission()]
+        return [IsAuthenticated()]
+
+    def _get_role(self, request, pk):
+        company = get_user_company(request.user)
+        return get_object_or_404(Role, pk=pk, company=company)
+
+    def get(self, request, pk):
+        role = self._get_role(request, pk)
+        return Response(RoleSerializer(role).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        role = self._get_role(request, pk)
+        serializer = RoleSerializer(role, data=request.data, partial=True, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        role = serializer.save()
+        return Response(RoleSerializer(role).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        role = self._get_role(request, pk)
+        if role.role_code == "ADMIN":
+            return Response({"error": "The primary ADMIN role cannot be deleted."}, status=status.HTTP_400_BAD_REQUEST)
+        role.is_active = False
+        role.save(update_fields=["is_active"])
+        return Response({"message": "Role deactivated."}, status=status.HTTP_200_OK)
+
+
+class WorkspaceUserListCreateView(APIView):
+    """GET/POST /api/auth/users/ — List company users or create a user with a specific role."""
+
+    permission_classes = [IsAuthenticated, HasSettingsPermissionsPermission]
+
+    def get(self, request):
+        company = get_user_company(request.user)
+        users = User.objects.filter(company=company).select_related("role", "company", "employee_profile").order_by("email")
+        return Response(UserProfileSerializer(users, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        company = get_user_company(request.user)
+        serializer = WorkspaceUserCreateSerializer(data=request.data, context={"company": company})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        emp = data.get("_employee")
+        user = User.objects.create_user(
+            email=data["email"],
+            username=data["username"],
+            password=data["password"],
+            phone_number=data.get("phone_number", ""),
+            company=company,
+            role=data["role"],
+            is_verified=True,
+        )
+        if emp:
+            emp.user_account = user
+            emp.save(update_fields=["user_account", "updated_at"])
+        return Response(UserProfileSerializer(user).data, status=status.HTTP_201_CREATED)

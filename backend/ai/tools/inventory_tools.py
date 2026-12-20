@@ -27,6 +27,7 @@ class InventorySummaryTool(BaseTool):
     """
 
     name = "inventory_summary"
+    required_permissions = ("inventory.view",)
 
     description = (
         "Returns high-level asset KPIs: total assets, available count, "
@@ -90,6 +91,7 @@ class AssignedAssetsTool(BaseTool):
     """
 
     name = "assigned_assets"
+    required_permissions = ("inventory.view",)
 
     description = (
         "Returns all assets currently assigned to employees with optional filters "
@@ -178,6 +180,7 @@ class MaintenanceHistoryTool(BaseTool):
     """
 
     name = "maintenance_history"
+    required_permissions = ("inventory.view",)
 
     description = (
         "Returns asset maintenance records with optional filters for asset ID, "

@@ -1,14 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { api } from '../../services/api';
-import { Users, Clock, CalendarDays, Wallet, Package, CreditCard, ArrowRight, AlertCircle } from 'lucide-react';
+import { api, formatTimeDisplay } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { Users, Clock, CalendarDays, Wallet, Package, CreditCard, ArrowRight, AlertCircle, Download } from 'lucide-react';
 export default function ReportsPage() {
-    const [selectedReport, setSelectedReport] = useState('employee');
+    const { hasPerm } = useAuth();
+    const canExportReports = hasPerm('reports.export');
     const [reportData, setReportData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [exporting, setExporting] = useState(false);
     const [error, setError] = useState(null);
+    const exportModuleMap = {
+        employee: 'employees',
+        attendance: 'attendance',
+        leave: 'leave',
+        payroll: 'payroll',
+        inventory: 'inventory',
+        payment: 'payments',
+    };
+    const handleExport = async (fmt) => {
+        const mod = exportModuleMap[selectedReport];
+        if (!mod) return;
+        setExporting(true);
+        setError(null);
+        try {
+            await api.exportModule(mod, fmt);
+        } catch (err) {
+            setError(err.message || 'Export failed.');
+        } finally {
+            setExporting(false);
+        }
+    };
     const reportCards = [
         {
             id: 'employee',
+            perm: 'employee.view',
             title: 'Employee Register Report',
             icon: Users,
             desc: 'Complete workforce personnel register, departmental distribution, and headcount audit.',
@@ -16,6 +41,7 @@ export default function ReportsPage() {
         },
         {
             id: 'attendance',
+            perm: 'attendance.view',
             title: 'Attendance Daily Report',
             icon: Clock,
             desc: 'Daily check-in logs, working hours, late arrival flags, and percentage breakdown.',
@@ -23,6 +49,7 @@ export default function ReportsPage() {
         },
         {
             id: 'leave',
+            perm: 'leave.view',
             title: 'Leave Applications Report',
             icon: CalendarDays,
             desc: 'Audit of leave requests, status classifications, and employee allowance balances.',
@@ -30,6 +57,7 @@ export default function ReportsPage() {
         },
         {
             id: 'payroll',
+            perm: 'payroll.view',
             title: 'Payroll Expenditure Report',
             icon: Wallet,
             desc: 'Monthly salary disbursements, gross compensation, net outflow, and payslip logs.',
@@ -37,6 +65,7 @@ export default function ReportsPage() {
         },
         {
             id: 'inventory',
+            perm: 'inventory.view',
             title: 'Inventory & Asset Report',
             icon: Package,
             desc: 'Hardware device allocations, available stock, maintenance logs, and vendor registries.',
@@ -44,13 +73,17 @@ export default function ReportsPage() {
         },
         {
             id: 'payment',
+            perm: 'payroll.view',
             title: 'Payment Audit Report',
             icon: CreditCard,
             desc: 'Outbound bank transaction audit log, payment method references, and status tracking.',
             endpoint: '/reports/payments/summary/',
         },
     ];
+    const visibleCards = reportCards.filter((c) => !c.perm || hasPerm(c.perm));
+    const [selectedReport, setSelectedReport] = useState(() => visibleCards[0]?.id || '');
     const loadReport = async (reportId) => {
+        if (!reportId) return;
         setLoading(true);
         setError(null);
         try {
@@ -127,9 +160,9 @@ export default function ReportsPage() {
           {error}
         </div>)}
 
-      {/* Grid of 6 Report Cards */}
+      {/* Grid of Permitted Report Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 20 }}>
-        {reportCards.map((card) => {
+        {visibleCards.map((card) => {
             const isSelected = selectedReport === card.id;
             const Icon = card.icon;
             return (<div key={card.id} onClick={() => setSelectedReport(card.id)} style={{
@@ -192,8 +225,26 @@ export default function ReportsPage() {
               {reportCards.find(c => c.id === selectedReport)?.title} Data
             </h3>
           </div>
-          <div style={{ fontSize: 13, color: '#767676', fontWeight: 600 }}>
-            {reportData?.list?.length || 0} Records Formatted
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 13, color: '#767676', fontWeight: 600 }}>
+              {reportData?.list?.length || 0} Records Formatted
+            </div>
+            {canExportReports && selectedReport && (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" onClick={() => handleExport('csv')} disabled={exporting} style={{
+                  padding: '7px 12px', background: '#fff', color: '#000', border: '1px solid #000',
+                  fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                }}>
+                  <Download size={13}/> Export CSV
+                </button>
+                <button type="button" onClick={() => handleExport('excel')} disabled={exporting} style={{
+                  padding: '7px 12px', background: '#000', color: '#fff', border: 'none',
+                  fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
+                }}>
+                  <Download size={13}/> Export Excel
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -214,7 +265,7 @@ export default function ReportsPage() {
                 </thead>
                 <tbody>
                   {(reportData?.list || []).map((emp, i) => (<tr key={emp.id || i} style={{ borderBottom: '1px solid #E6E6E6' }}>
-                      <td style={{ padding: '12px 10px', fontWeight: 600 }}>EMP-{emp.id || i + 101}</td>
+                      <td style={{ padding: '12px 10px', fontWeight: 600 }}>{emp.employee_id || `EMP-${emp.id || i + 101}`}</td>
                       <td style={{ padding: '12px 10px', fontWeight: 700, color: '#000' }}>
                         {emp.first_name ? `${emp.first_name} ${emp.last_name || ''}` : emp.username}
                       </td>
@@ -248,8 +299,8 @@ export default function ReportsPage() {
                   {(reportData?.list || []).map((r, i) => (<tr key={r.id || i} style={{ borderBottom: '1px solid #E6E6E6' }}>
                       <td style={{ padding: '12px 10px', fontWeight: 700, color: '#000' }}>{r.employee_name || `Employee #${r.employee}`}</td>
                       <td style={{ padding: '12px 10px', color: '#555' }}>{r.date || '—'}</td>
-                      <td style={{ padding: '12px 10px', color: '#137333', fontWeight: 600 }}>{r.check_in || '—'}</td>
-                      <td style={{ padding: '12px 10px', color: '#555' }}>{r.check_out || '—'}</td>
+                      <td style={{ padding: '12px 10px', color: '#137333', fontWeight: 600 }}>{formatTimeDisplay(r.check_in)}</td>
+                      <td style={{ padding: '12px 10px', color: '#555' }}>{formatTimeDisplay(r.check_out)}</td>
                       <td style={{ padding: '12px 10px', fontWeight: 600 }}>{((r.working_minutes || 0) / 60).toFixed(1)} hrs</td>
                       <td style={{ padding: '12px 10px' }}>{renderStatusBadge(r.status || 'PRESENT')}</td>
                     </tr>))}

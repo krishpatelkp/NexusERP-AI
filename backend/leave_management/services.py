@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -92,6 +93,11 @@ class LeaveService:
         if not leave_type.is_active:
             raise ValidationError(
                 "Selected leave type is inactive."
+            )
+
+        if leave_type.company_id is not None and leave_type.company_id != self.employee.company_id:
+            raise ValidationError(
+                "Selected leave type does not belong to your company."
             )
 
         return leave_type
@@ -288,16 +294,35 @@ class LeaveService:
         - Company-specific non-working days
         """
 
+        if is_half_day:
+            if start_date != end_date:
+                raise ValidationError(
+                    "Half-day leave can only be applied for a single day."
+                )
+            return Decimal("0.5")
+
         total_days = Decimal(
             (
                 end_date - start_date
             ).days + 1
         )
 
-        if is_half_day:
-            total_days = Decimal("0.5")
-
         return total_days
+
+    def _split_days_by_year(self, start_date, end_date, is_half_day=False):
+        """Split requested leave days across calendar years for accurate balance accounting."""
+        if is_half_day or start_date.year == end_date.year:
+            return [(start_date.year, self.calculate_total_days(start_date, end_date, is_half_day))]
+
+        segments = []
+        cursor = start_date
+        while cursor <= end_date:
+            year_end = date(cursor.year, 12, 31)
+            seg_end = min(end_date, year_end)
+            seg_days = Decimal((seg_end - cursor).days + 1)
+            segments.append((cursor.year, seg_days))
+            cursor = date(cursor.year + 1, 1, 1)
+        return segments
     
 
         # ======================================================
@@ -346,15 +371,15 @@ class LeaveService:
             is_half_day,
         )
 
-        balance = self.get_leave_balance(
-            leave_type=leave_type,
-            year=start_date.year,
-        )
-
-        self.validate_leave_balance(
-            balance,
-            total_days,
-        )
+        for year, seg_days in self._split_days_by_year(start_date, end_date, is_half_day):
+            balance = self.get_leave_balance(
+                leave_type=leave_type,
+                year=year,
+            )
+            self.validate_leave_balance(
+                balance,
+                seg_days,
+            )
 
         # ------------------------------------------
         # Create Leave Request
@@ -395,29 +420,30 @@ class LeaveService:
                 "Leave request does not exist."
             )
 
-        balance = self.get_leave_balance(
-            leave_type=leave_request.leave_type,
-            year=leave_request.start_date.year,
-        )
-
-        if (
-            balance.remaining_days
-            < leave_request.total_days
+        last_balance = None
+        for year, seg_days in self._split_days_by_year(
+            leave_request.start_date,
+            leave_request.end_date,
+            leave_request.is_half_day,
         ):
-            raise ValidationError(
-                (
-                    "Insufficient leave balance "
-                    "to approve this request."
-                )
+            balance = self.get_leave_balance(
+                leave_type=leave_request.leave_type,
+                year=year,
             )
 
-        balance.used_days += (
-            leave_request.total_days
-        )
+            if balance.remaining_days < seg_days:
+                raise ValidationError(
+                    (
+                        "Insufficient leave balance "
+                        "to approve this request."
+                    )
+                )
 
-        balance.save()
+            balance.used_days += seg_days
+            balance.save()
+            last_balance = balance
 
-        return balance
+        return last_balance
     
 
         # ======================================================
@@ -555,31 +581,32 @@ class LeaveService:
                 "Leave request does not exist."
             )
 
-        balance = self.get_leave_balance(
-            leave_type=leave_request.leave_type,
-            year=leave_request.start_date.year,
-        )
-
-        if (
-            balance.used_days
-            < leave_request.total_days
+        last_balance = None
+        for year, seg_days in self._split_days_by_year(
+            leave_request.start_date,
+            leave_request.end_date,
+            leave_request.is_half_day,
         ):
-            raise ValidationError(
-                (
-                    "Leave balance cannot be "
-                    "restored because the used "
-                    "leave is less than the "
-                    "requested leave."
-                )
+            balance = self.get_leave_balance(
+                leave_type=leave_request.leave_type,
+                year=year,
             )
 
-        balance.used_days -= (
-            leave_request.total_days
-        )
+            if balance.used_days < seg_days:
+                raise ValidationError(
+                    (
+                        "Leave balance cannot be "
+                        "restored because the used "
+                        "leave is less than the "
+                        "requested leave."
+                    )
+                )
 
-        balance.save()
+            balance.used_days -= seg_days
+            balance.save()
+            last_balance = balance
 
-        return balance
+        return last_balance
     
 
         # ======================================================

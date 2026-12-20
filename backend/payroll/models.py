@@ -2265,5 +2265,129 @@ class Payslip(models.Model):
             f" - "
             f"{self.payroll_run}"
         )
+
+
+# ==========================================================
+# PAYROLL ADJUSTMENT TYPE
+# ==========================================================
+
+class PayrollAdjustmentType(models.TextChoices):
+    EARNING   = "Earning",   "Bonus / Earning"
+    DEDUCTION = "Deduction", "Manual Deduction"
+
+
+# ==========================================================
+# PAYROLL ADJUSTMENT (AUDITED MANUAL OVERRIDES)
+# ==========================================================
+
+class PayrollAdjustment(models.Model):
+    """
+    Audited one-time bonus or manual deduction applied to a Payslip
+    while its PayrollRun is still in Processed (unapproved) status.
+    """
+
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="payroll_adjustments",
+    )
+
+    payroll_run = models.ForeignKey(
+        PayrollRun,
+        on_delete=models.CASCADE,
+        related_name="adjustments",
+    )
+
+    payslip = models.ForeignKey(
+        Payslip,
+        on_delete=models.CASCADE,
+        related_name="adjustments",
+    )
+
+    employee = models.ForeignKey(
+        "employees.Employee",
+        on_delete=models.PROTECT,
+        related_name="payroll_adjustments",
+    )
+
+    adjustment_type = models.CharField(
+        max_length=20,
+        choices=PayrollAdjustmentType.choices,
+        default=PayrollAdjustmentType.EARNING,
+    )
+
+    title = models.CharField(
+        max_length=150,
+        help_text="Short label, e.g. Performance Bonus or Advance Recovery.",
+    )
+
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        help_text="Positive currency amount for this adjustment.",
+    )
+
+    reason = models.TextField(
+        help_text="Mandatory audit reason explaining why this pay adjustment was applied.",
+    )
+
+    created_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_payroll_adjustments",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        verbose_name = "Payroll Adjustment"
+        verbose_name_plural = "Payroll Adjustments"
+        indexes = [
+            models.Index(fields=["company"]),
+            models.Index(fields=["payroll_run"]),
+            models.Index(fields=["payslip"]),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.title is not None:
+            self.title = self.title.strip()
+        if self.reason is not None:
+            self.reason = self.reason.strip()
+
+        if not self.title:
+            raise ValidationError({"title": "Adjustment title is required."})
+        if not self.reason:
+            raise ValidationError({"reason": "Audit reason is required for manual adjustments."})
+        if self.amount is None or self.amount <= 0:
+            raise ValidationError({"amount": "Adjustment amount must be greater than zero."})
+
+        if self.company and self.payroll_run and self.payroll_run.company != self.company:
+            raise ValidationError({"payroll_run": "Payroll run does not belong to this company."})
+        if self.company and self.employee and self.employee.company != self.company:
+            raise ValidationError({"employee": "Employee does not belong to this company."})
+        if self.payslip:
+            if self.company and self.payslip.company != self.company:
+                raise ValidationError({"payslip": "Payslip does not belong to this company."})
+            if self.payroll_run and self.payslip.payroll_run != self.payroll_run:
+                raise ValidationError({"payslip": "Payslip does not belong to this payroll run."})
+            if self.employee and self.payslip.employee != self.employee:
+                raise ValidationError({"payslip": "Payslip does not belong to this employee."})
+
+    def save(self, *args, **kwargs):
+        if self.title:
+            self.title = self.title.strip()
+        if self.reason:
+            self.reason = self.reason.strip()
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.employee.employee_id} - {self.adjustment_type}: {self.title} (₹{self.amount})"
     
 

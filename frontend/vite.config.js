@@ -15,6 +15,7 @@ export default defineConfig({
   },
   server: {
     port: 3000,
+    allowedHosts: ['.ngrok-free.app', '.ngrok-free.dev', '.ngrok.app', '.ngrok.io', 'localhost', '127.0.0.1'],
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8000',

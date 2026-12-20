@@ -56,6 +56,13 @@ from ai.tools.report_tools import (
     MaintenanceCostTrendTool,
 )
 
+from ai.tools.self_service_tools import (
+    MyLeaveBalanceTool,
+    MyPayslipsTool,
+    MyAssetsTool,
+    MyAttendanceTool,
+)
+
 # ── Employee Tools ──────────────────────────────────────
 registry.register(EmployeeSummaryTool)
 registry.register(EmployeesByDepartmentTool)
@@ -89,3 +96,9 @@ registry.register(PendingPaymentsTool)
 registry.register(HeadcountTrendTool)
 registry.register(PayrollTrendTool)
 registry.register(MaintenanceCostTrendTool)
+
+# ── Self-Service Employee Tools ─────────────────────────
+registry.register(MyLeaveBalanceTool)
+registry.register(MyPayslipsTool)
+registry.register(MyAssetsTool)
+registry.register(MyAttendanceTool)

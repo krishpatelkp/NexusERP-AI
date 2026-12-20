@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from .models import Holiday
+from employees.models import Employee
 
 from .serializers import (
     HolidaySerializer,
@@ -145,6 +146,14 @@ class CheckInAPIView(
         *args,
         **kwargs,
     ):
+        if request.user.role is not None and not (
+            request.user.has_perm_code("attendance.mark")
+            or request.user.has_perm_code("attendance.approve")
+        ):
+            return Response(
+                {"error": "You do not have permission to mark attendance."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = self.get_serializer(
             data=request.data,
@@ -207,6 +216,14 @@ class CheckOutAPIView(
         *args,
         **kwargs,
     ):
+        if request.user.role is not None and not (
+            request.user.has_perm_code("attendance.mark")
+            or request.user.has_perm_code("attendance.approve")
+        ):
+            return Response(
+                {"error": "You do not have permission to mark attendance."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         serializer = self.get_serializer(
             data=request.data,
@@ -238,10 +255,12 @@ class CheckOutAPIView(
             remarks=serializer.validated_data.get("remarks", ""),
         )
 
+        serialized = AttendanceSerializer(attendance).data
         return Response(
             {
                 "message": "Check-out successful.",
-                "attendance_id": AttendanceSerializer(attendance).data,
+                "attendance": serialized,
+                "attendance_id": serialized,
             },
             status=status.HTTP_200_OK,
         )

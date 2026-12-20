@@ -52,6 +52,7 @@ from .report_serializers import (
 from .reports import AttendanceReportService
 
 
+from accounts.permissions import HasAttendanceViewPermission
 from core.utils import get_user_company
 
 
@@ -191,6 +192,9 @@ class DailyAttendanceReportAPIView(
         queryset = service.daily_report(
             report_date=report_date,
         )
+        if not request.user.has_perm_code("attendance.view") and not request.user.has_perm_code("reports.view"):
+            own_emp = getattr(request.user, "employee_profile", None)
+            queryset = queryset.filter(employee=own_emp) if own_emp else queryset.none()
 
         # ── 3. Apply filters ─────────────────────────────
         queryset = self.filter_queryset(queryset)
@@ -282,6 +286,14 @@ class EmployeeAttendanceHistoryAPIView(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if not request.user.has_perm_code("attendance.view") and not request.user.has_perm_code("reports.view"):
+            own_emp = getattr(request.user, "employee_profile", None)
+            if not own_emp or own_emp.id != employee_id:
+                return Response(
+                    {"detail": "You do not have permission to view another employee's attendance history."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         # ── 2. Parse date range ──────────────────────────
         date_from_param = request.query_params.get(
             "date_from",
@@ -372,6 +384,7 @@ class MonthlyAttendanceSummaryAPIView(
     GET /api/attendance/reports/monthly/?month=1&year=2026
     """
 
+    permission_classes = (permissions.IsAuthenticated, HasAttendanceViewPermission)
     serializer_class = MonthlyAttendanceSummarySerializer
 
     def get(self, request, *args, **kwargs):
@@ -475,6 +488,7 @@ class AttendanceDashboardAPIView(
     GET /api/attendance/reports/dashboard/?date=2026-06-27
     """
 
+    permission_classes = (permissions.IsAuthenticated, HasAttendanceViewPermission)
     serializer_class = AttendanceDashboardSerializer
 
     def get(self, request, *args, **kwargs):
@@ -546,6 +560,7 @@ class AttendanceExceptionAPIView(
     GET /api/attendance/reports/exceptions/?date_from=2026-06-01&date_to=2026-06-30
     """
 
+    permission_classes = (permissions.IsAuthenticated, HasAttendanceViewPermission)
     serializer_class = AttendanceExceptionSerializer
 
     def get(self, request, *args, **kwargs):

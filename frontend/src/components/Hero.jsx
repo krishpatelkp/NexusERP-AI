@@ -11,6 +11,9 @@ export default function Hero() {
         activeAssets: '12',
     });
     useEffect(() => {
+        if (!api.getToken()) {
+            return;
+        }
         async function loadLiveBackendData() {
             try {
                 const [employees, dash] = await Promise.all([

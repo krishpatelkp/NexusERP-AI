@@ -26,6 +26,7 @@ class LeaveSummaryTool(BaseTool):
     """
 
     name = "leave_summary"
+    required_permissions = ("leave.view",)
 
     description = (
         "Returns high-level leave statistics for a year: total requests, "
@@ -85,6 +86,7 @@ class LeaveBalanceTool(BaseTool):
     """
 
     name = "leave_balance"
+    required_permissions = ("leave.view",)
 
     description = (
         "Returns current leave balances for all active employees with optional "
@@ -171,6 +173,7 @@ class PendingLeavesTool(BaseTool):
     """
 
     name = "pending_leaves"
+    required_permissions = ("leave.view",)
 
     description = (
         "Returns all pending leave requests awaiting approval. "

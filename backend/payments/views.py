@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from payroll.models import Payslip
+from accounts.permissions import HasPayrollViewPermission, HasPayrollApprovePermission
 from core.utils import get_user_company
 
 from .models import Payment
@@ -26,7 +27,7 @@ from .services import PaymentService
 
 class PaymentCreateAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollApprovePermission]
 
     def post(self, request):
 
@@ -70,7 +71,7 @@ class PaymentCreateAPIView(APIView):
 
 class PaymentListAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollViewPermission]
 
     def get(self, request):
 
@@ -96,7 +97,7 @@ class PaymentListAPIView(APIView):
 
 class PaymentDetailAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollViewPermission]
 
     def get(
         self,
@@ -123,7 +124,7 @@ class PaymentDetailAPIView(APIView):
 
 class PaymentMarkProcessingAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollApprovePermission]
 
     def post(
         self,
@@ -166,7 +167,7 @@ class PaymentMarkProcessingAPIView(APIView):
 
 class PaymentMarkPaidAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollApprovePermission]
 
     def post(
         self,
@@ -225,7 +226,7 @@ class PaymentMarkPaidAPIView(APIView):
 
 class PaymentMarkFailedAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollApprovePermission]
 
     def post(
         self,
@@ -273,7 +274,7 @@ class PaymentMarkFailedAPIView(APIView):
 
 class PaymentCancelAPIView(APIView):
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, HasPayrollApprovePermission]
 
     def post(
         self,
